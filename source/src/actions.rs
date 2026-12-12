@@ -444,6 +444,7 @@ pub fn launch(root: &Path, req: LaunchReq) -> Res<Value> {
             c.args(&args).current_dir(&wd).env("SteamAppId", req.appid.to_string()).env("SteamGameId", req.appid.to_string()).stdin(Stdio::null()).stdout(out).stderr(err);
             #[cfg(windows)]
             c.creation_flags(DETACHED);
+            no_inherit_stdio();
             let child = c.spawn().map_err(|e| format!("failed to start {}: {e}", exe.display()))?;
             child_pid = Some(child.id());
             log_file = Some(lf);
@@ -509,7 +510,26 @@ fn split_args(s: &str) -> Vec<String> {
     out
 }
 
+/// Children must not inherit this process's stdio handles (a pipe to the MCP client or a shell):
+/// otherwise the reader never sees EOF while the game runs.
+#[cfg(windows)]
+fn no_inherit_stdio() {
+    use windows_sys::Win32::Foundation::{SetHandleInformation, HANDLE_FLAG_INHERIT};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    unsafe {
+        for h in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            let handle = GetStdHandle(h);
+            if !handle.is_null() {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+#[cfg(not(windows))]
+fn no_inherit_stdio() {}
+
 fn spawn_detached(exe: &Path, args: &[String]) -> Res<()> {
+    no_inherit_stdio();
     let mut c = Command::new(exe);
     c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     #[cfg(windows)]

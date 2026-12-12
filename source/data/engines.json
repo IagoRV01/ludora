@@ -519,7 +519,7 @@
     "500": {"notes": ["Left 4 Dead: addons in left4dead/addons (.vpk); limited scripting compared to L4D2."]},
     "4000": {"notes": ["Garry's Mod: Lua addons in garrysmod/addons/<name>/ (lua/autorun, lua/entities, lua/weapons) or packed .gma with gmad; docs at wiki.facepunch.com/gmod."]},
     "240": {"notes": ["Counter-Strike: Source: content overrides in cstrike/custom/<name>/; server plugins with SourceMod; VAC protected online."]},
-    "730": {"notes": ["Counter-Strike 2: Workshop Tools (-tools) for maps/assets; CounterStrikeSharp for server plugins. VAC: no client-side injection."]},
+    "730": {"notes": ["Counter-Strike 2: Workshop Tools (-tools) for maps/assets; CounterStrikeSharp for server plugins. VAC: no client-side injection.", "Testing a player model locally: start cs2 with -tools -insecure -addon <addon> +map de_dust2, then in the console 'sv_cheats 1' and 'ent_fire !player SetModel models/<x>/<x>.vmdl' (the 'setmodel' command does nothing from the tools console). The model resets every round. 'thirdperson' / 'firstperson' switch the camera; cam_idealdist / cam_idealpitch / cam_idealyaw tune it. Ludora's game_console tool and the Ludora menu (INS) send these for you."]},
     "620": {"notes": ["Portal 2: Authoring Tools + Puzzle Maker; VScript in scripts/vscripts; addons via the Workshop."]},
     "220": {"notes": ["Half-Life 2: mods as folders in steamapps/sourcemods with gameinfo.txt; Source SDK Base 2013 Singleplayer is the runtime."]},
     "105600": {"notes": ["Terraria: use tModLoader (separate free Steam app 1281930). Mods are C# built in-game from Documents/My Games/Terraria/tModLoader/ModSources."]},

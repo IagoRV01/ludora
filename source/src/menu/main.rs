@@ -51,6 +51,8 @@ struct GameState {
     addon: Option<String>,
     connected: bool,
     lines: VecDeque<String>,
+    /// commands re-sent after every round reset (CS2 resets the player model on respawn)
+    sticky: Option<Vec<String>>,
 }
 
 fn find_cs2() -> Option<PathBuf> {
@@ -81,6 +83,7 @@ fn scan_process(st: &mut GameState) {
 fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: EventLoopProxy<UserEvent>) {
     let mut con: Option<vconsole::VConsole> = None;
     let mut last_scan = Instant::now() - Duration::from_secs(10);
+    let mut reapply_at: Option<Instant> = None;
     {
         shared.lock().unwrap().cs2_dir = find_cs2();
     }
@@ -112,6 +115,15 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
             }
         }
         if let Some(c) = con.as_mut() {
+            if let Some(t) = reapply_at {
+                if Instant::now() >= t {
+                    reapply_at = None;
+                    let sticky = shared.lock().unwrap().sticky.clone();
+                    for cmd in sticky.unwrap_or_default() {
+                        let _ = c.send(&cmd);
+                    }
+                }
+            }
             while let Ok(cmds) = rx.try_recv() {
                 for cmd in cmds {
                     if c.send(&cmd).is_err() {
@@ -121,6 +133,9 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
                 }
             }
             let lines = c.read_lines(Duration::from_millis(40), Duration::from_millis(20));
+            if lines.iter().any(|l| l.contains("OnPreResetRound") || l.contains("player_spawn")) {
+                reapply_at = Some(Instant::now() + Duration::from_millis(1500));
+            }
             if !lines.is_empty() {
                 let mut g = shared.lock().unwrap();
                 for l in lines {
@@ -185,6 +200,7 @@ enum Act {
     Yaw,
     Front,
     Launch(Option<String>),
+    Reset,
     Refresh,
     Hide,
     Quit,
@@ -282,6 +298,7 @@ impl App {
                 let d = if active { format!("Ponerte este modelo · {path}") } else { format!("Abre CS2 con el addon '{addon}' para probarlo") };
                 v.push(item(&pretty(&path), &d, Act::Model { addon, path }));
             }
+            v.push(item("Quitar mod", "Volver al agente normal (reinicia la ronda)", Act::Reset));
             for c in cfgs {
                 v.push(item(&format!("Config: {}", c.trim_start_matches("ludora_")), &format!("exec {c}"), Act::Exec(c)));
             }
@@ -381,8 +398,12 @@ impl App {
             Act::Model { addon, path } => {
                 let st = self.shared.lock().unwrap().clone();
                 if st.tools_mode && st.addon.as_deref() == Some(addon.as_str()) {
-                    if self.send(vec!["sv_cheats 1".into(), format!("setmodel {path}")]) {
-                        self.note(format!("Modelo {} aplicado. Usa «Tercera persona» para verte.", pretty(&path)));
+                    // `setmodel` does nothing from the tools console; the SetModel input on !player
+                    // (the local human, not bots) works. Re-applied after each round reset.
+                    let cmds = vec!["sv_cheats 1".to_string(), format!("ent_fire !player SetModel {path}")];
+                    if self.send(cmds.clone()) {
+                        self.shared.lock().unwrap().sticky = Some(cmds);
+                        self.note(format!("Modelo {} aplicado (se mantiene cada ronda). Usa «Tercera persona» para verte.", pretty(&path)));
                     }
                 } else {
                     self.launch(Some(addon), idx);
@@ -405,6 +426,12 @@ impl App {
                 self.send(vec!["sv_cheats 1".into(), "thirdperson".into(), "cam_idealyaw 180".into()]);
             }
             Act::Launch(a) => self.launch(a, idx),
+            Act::Reset => {
+                self.shared.lock().unwrap().sticky = None;
+                if self.send(vec!["mp_restartgame 1".into()]) {
+                    self.note("Mod quitado: vuelves a tu agente normal.");
+                }
+            }
             Act::Refresh => {
                 self.rebuild();
                 self.note("Lista actualizada.");
