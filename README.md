@@ -33,7 +33,7 @@ Online data is cached for 14 days. `engine_guide` explains a single engine.
 
 ## Save mods to the Workshop (private)
 
-If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` stores a mod folder on the Steam Workshop through the official Steamworks API, using the Steam client already signed in on your PC. It uploads as **private** by default (or friends-only or unlisted), and **never public**. A real person reviews the item on its Workshop page and makes it public there. `workshop_my_uploads` lists what was uploaded so the agent can update it later (`item_id`). `dry_run` checks that the account can upload for that game without creating anything.
+If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` stores a mod folder on the Steam Workshop through the official Steamworks API, using the Steam client already signed in on your PC. It **always uploads as private**: friends-only, unlisted and public are refused. A real person reviews the item on its Workshop page and makes it public there. `workshop_my_uploads` lists what was uploaded so the agent can update it later (`item_id`). `dry_run` checks that the account can upload for that game without creating anything.
 
 ## See it working
 

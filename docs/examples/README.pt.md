@@ -11,7 +11,7 @@ Capturas reais de uma sessão, com os dados pessoais censurados. Tarefa dada à 
 3. `vpk_list` achou o agente padrão `agents/models/ctm_sas/ctm_sas.vmdl_c`, e o Source 2 Viewer o descompilou para servir de modelo (esqueleto, animações, hitboxes, ragdoll).
 4. O Blender sem janela (SourceIO + Blender Source Tools) encaixou o esqueleto ValveBiped no esqueleto de 94 ossos dos agentes do CS2 (43 ossos mapeados; cauda e orelhas fundidas), exportou DMX para o ModelDoc, e o próprio `resourcecompiler.exe` do CS2 compilou `models/puro/puro.vmdl` sem erros. Scripts: `scripts/blender_puro_to_cs2.py`, `scripts/make_puro_vmdl.py`.
 5. `files_write` instalou `cfg/ludora_puro.cfg` (sv_cheats, `setmodel`, `thirdperson`), registrado em `mod_backups`.
-6. `workshop_upload dry_run` confirmou que a conta pode salvar o mod na Workshop como item privado.
+6. `workshop_upload` salvou o mod pronto (addon compilado + fontes + cfg, 4,8 MB) na Workshop como item privado, para não se perder mesmo se o PC desligar. O dono decide depois se publica.
 
 ### status: se a Steam está aberta, quem está conectado, bibliotecas
 
@@ -44,6 +44,14 @@ Capturas reais de uma sessão, com os dados pessoais censurados. Tarefa dada à 
 ### workshop_upload dry_run: a conta pode salvar mods na Workshop (nada criado)
 
 ![08_workshop_dry_run.png](08_workshop_dry_run.png)
+
+### workshop_upload: o mod pronto salvo na Workshop como item privado
+
+![09_workshop_upload_private.png](09_workshop_upload_private.png)
+
+### workshop_my_uploads: a IA encontra depois o trabalho salvo
+
+![10_workshop_my_uploads.png](10_workshop_my_uploads.png)
 
 ---
 

@@ -2,8 +2,8 @@
 //! steam_api64.dll that ships with the target game and the Steam client the user is
 //! already signed in to. No passwords, no web scraping.
 //!
-//! Policy: agents can only create PRIVATE (default), friends-only or unlisted items.
-//! Making an item public is left to the human, on the item's Workshop page, after review.
+//! Policy (owner's decision): every upload is PRIVATE. Friends-only, unlisted and public
+//! are refused; the human reviews the item on its Workshop page and changes visibility there.
 //!
 //! The Steamworks session runs in a short-lived child process (`ludora __workshop_worker`)
 //! with SteamAppId set to the target game, so the MCP server itself never becomes "the game".
@@ -32,10 +32,7 @@ pub struct UploadReq {
 fn vis_code(v: &str) -> Res<i32> {
     match v {
         "private" | "" => Ok(2),
-        "friends" | "friends_only" => Ok(1),
-        "unlisted" => Ok(3),
-        "public" => Err("Ludora never publishes publicly. Upload as private (default), friends or unlisted; the human makes it public on the Workshop page after reviewing it.".into()),
-        o => Err(format!("unknown visibility '{o}' (private, friends, unlisted)")),
+        o => Err(format!("visibility '{o}' refused: Ludora always uploads as private. The human reviews the item on its Workshop page and changes the visibility there.")),
     }
 }
 
@@ -341,7 +338,7 @@ fn worker_inner(job_file: &str) -> Res<Value> {
         if r.result != 1 {
             return Err(format!("SubmitItemUpdate failed: {} (item {item}{})", eresult(r.result), if created { ", created but empty" } else { "" }));
         }
-        let vis_name = match vis { 1 => "friends", 3 => "unlisted", _ => "private" };
+        let vis_name = if vis == 2 { "private" } else { "other" };
         Ok(json!({
             "uploaded": true,
             "item_id": item.to_string(),

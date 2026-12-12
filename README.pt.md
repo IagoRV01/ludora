@@ -33,7 +33,7 @@ Os dados da internet ficam em cache por 14 dias. `engine_guide` explica uma engi
 
 ## Salvar mods na Workshop (em privado)
 
-Se o PC desligar, o trabalho de um agente não deveria se perder. `workshop_upload` guarda a pasta de um mod na Workshop da Steam pela API oficial do Steamworks, usando o cliente Steam que já está conectado no seu PC. Ele envia como **privado** por padrão (ou só para amigos, ou não listado), e **nunca público**. Uma pessoa de verdade revisa o item na página da Workshop e o torna público por lá. `workshop_my_uploads` lista o que foi enviado para o agente poder atualizar depois (`item_id`). `dry_run` confere se a conta pode enviar conteúdo para aquele jogo, sem criar nada.
+Se o PC desligar, o trabalho de um agente não deveria se perder. `workshop_upload` guarda a pasta de um mod na Workshop da Steam pela API oficial do Steamworks, usando o cliente Steam que já está conectado no seu PC. Ele **sempre envia como privado**: só para amigos, não listado e público são recusados. Uma pessoa de verdade revisa o item na página da Workshop e o torna público por lá. `workshop_my_uploads` lista o que foi enviado para o agente poder atualizar depois (`item_id`). `dry_run` confere se a conta pode enviar conteúdo para aquele jogo, sem criar nada.
 
 ## Veja funcionando
 

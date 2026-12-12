@@ -33,7 +33,7 @@ Los datos de internet se guardan en caché 14 días. `engine_guide` explica un m
 
 ## Guardar mods en la Workshop (en privado)
 
-Si se apaga el PC, el trabajo de un agente no debería perderse. `workshop_upload` guarda la carpeta de un mod en la Workshop de Steam con la API oficial de Steamworks, usando el cliente de Steam que ya tienes iniciado en tu PC. Lo sube en **privado** por defecto (o solo para amigos, u oculto), y **nunca en público**. Una persona real revisa el objeto en su página de la Workshop y lo hace público desde ahí. `workshop_my_uploads` lista lo que se ha subido para que el agente pueda actualizarlo después (`item_id`). `dry_run` comprueba que la cuenta puede subir contenido para ese juego, sin crear nada.
+Si se apaga el PC, el trabajo de un agente no debería perderse. `workshop_upload` guarda la carpeta de un mod en la Workshop de Steam con la API oficial de Steamworks, usando el cliente de Steam que ya tienes iniciado en tu PC. **Siempre lo sube en privado**: rechaza las opciones de solo amigos, oculto y público. Una persona real revisa el objeto en su página de la Workshop y lo hace público desde ahí. `workshop_my_uploads` lista lo que se ha subido para que el agente pueda actualizarlo después (`item_id`). `dry_run` comprueba que la cuenta puede subir contenido para ese juego, sin crear nada.
 
 ## Verlo en acción
 

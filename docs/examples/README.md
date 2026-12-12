@@ -11,7 +11,7 @@ Real captures from one session (personal data redacted). Task given to the AI: *
 3. `vpk_list` found the stock agent `agents/models/ctm_sas/ctm_sas.vmdl_c`; Source 2 Viewer decompiled it as a template (skeleton, animgraph, hitboxes, ragdoll).
 4. Headless Blender (SourceIO + Blender Source Tools) fitted the ValveBiped skeleton onto the 94-bone CS2 agent skeleton (43 bones mapped, tail/ears merged), exported DMX for ModelDoc, and CS2's own `resourcecompiler.exe` compiled `models/puro/puro.vmdl` without errors. Scripts: `scripts/blender_puro_to_cs2.py`, `scripts/make_puro_vmdl.py`.
 5. `files_write` installed `cfg/ludora_puro.cfg` (sv_cheats, `setmodel`, `thirdperson`), tracked by `mod_backups`.
-6. `workshop_upload dry_run` confirmed the signed-in account can store the mod on the Workshop as a private item.
+6. `workshop_upload` saved the finished mod (compiled addon + sources + cfg, 4.8 MB) on the Workshop as a private item, so it survives the PC being turned off. The owner decides later whether to publish it.
 
 ### status: is Steam running, who is signed in, libraries
 
@@ -44,6 +44,14 @@ Real captures from one session (personal data redacted). Task given to the AI: *
 ### workshop_upload dry_run: the account can save mods to the Workshop (nothing created)
 
 ![08_workshop_dry_run.png](08_workshop_dry_run.png)
+
+### workshop_upload: the finished mod saved to the Workshop as a private item
+
+![09_workshop_upload_private.png](09_workshop_upload_private.png)
+
+### workshop_my_uploads: the AI finds its saved work later
+
+![10_workshop_my_uploads.png](10_workshop_my_uploads.png)
 
 ---
 
