@@ -208,7 +208,7 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
                         g.total += 1;
                     }
                     con = Some(c);
-                    let _ = proxy.send_event(UserEvent::Changed);
+                    let _ = proxy.send_event(UserEvent::Connected);
                 }
             }
         }
@@ -230,7 +230,15 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
                     shared.lock().unwrap().lines.push_back(format!("> {cmd}"));
                 }
             }
-            let lines = c.read_lines(Duration::from_millis(40), Duration::from_millis(20));
+            let mut lines = c.read_lines(Duration::from_millis(40), Duration::from_millis(20));
+            lines.retain(|l| {
+                if let Some(k) = l.trim().strip_prefix("LUDORA:") {
+                    let _ = proxy.send_event(UserEvent::GameKey(k.trim().to_string()));
+                    false
+                } else {
+                    true
+                }
+            });
             if lines.iter().any(|l| l.contains("OnPreResetRound") || l.contains("player_spawn")) {
                 reapply_at = Some(Instant::now() + Duration::from_millis(1500));
             }
@@ -260,11 +268,15 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
 
 // ---------------------------------------------------------------- global INS hotkey
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum UserEvent {
     Toggle,
     Changed,
     HotkeyFailed,
+    /// a key pressed inside the game (CS2 bind -> `echo LUDORA:<key>` -> console)
+    GameKey(String),
+    /// the console connection was (re)established: install the in-game INS bind
+    Connected,
 }
 
 #[cfg(windows)]
@@ -382,6 +394,10 @@ struct App {
     hotkey_ok: bool,
     last_items: Instant,
     capture: Option<(PathBuf, Instant)>,
+    /// draw the menu inside the game (default) instead of an external window
+    ingame: bool,
+    game_open: bool,
+    last_game_draw: Instant,
 }
 
 impl App {
@@ -638,7 +654,13 @@ impl App {
                 self.rebuild();
                 self.note("Lista actualizada.");
             }
-            Act::Hide => self.set_visible(false),
+            Act::Hide => {
+                if self.ingame {
+                    self.game_close();
+                } else {
+                    self.set_visible(false)
+                }
+            }
             Act::Quit => {
                 self.shared.lock().unwrap().quit = true;
             }
@@ -693,6 +715,104 @@ impl App {
         if v {
             self.rebuild();
         }
+    }
+
+    // ------------------------------------------------------------ in-game menu
+
+    const GAME_KEYS: &'static [(&'static str, &'static str)] = &[
+        ("uparrow", "up"), ("downarrow", "down"), ("leftarrow", "left"), ("rightarrow", "right"),
+        ("enter", "ok"), ("kp_enter", "ok"), ("backspace", "back"),
+    ];
+
+    fn game_key(&mut self, k: &str) {
+        match k {
+            "menu" | "back" if self.game_open || k == "menu" => {
+                if self.game_open {
+                    self.game_close();
+                } else {
+                    self.game_open_menu();
+                }
+                return;
+            }
+            _ if !self.game_open => return,
+            "up" => self.move_sel(-1),
+            "down" => self.move_sel(1),
+            "left" => self.adjust(self.sel, -1),
+            "right" => {
+                if self.value_of(self.sel).is_some() {
+                    self.adjust(self.sel, 1)
+                } else {
+                    self.activate(self.sel)
+                }
+            }
+            "ok" => self.activate(self.sel),
+            _ => {}
+        }
+        self.game_draw(true);
+    }
+
+    fn game_open_menu(&mut self) {
+        self.rebuild();
+        self.game_open = true;
+        let mut cmds: Vec<String> = Self::GAME_KEYS.iter().map(|(key, ev)| format!("bind {key} \"echo LUDORA:{ev}\"")).collect();
+        cmds.push("gameui_hide".into());
+        let _ = self.tx.send(cmds);
+        self.note("INS cierra el menú · flechas para moverte · Enter o → para aplicar");
+        self.game_draw(true);
+    }
+
+    fn game_close(&mut self) {
+        self.game_open = false;
+        // the menu keys were unbound before we opened (checked at design time); free them again
+        let mut cmds: Vec<String> = Self::GAME_KEYS.iter().map(|(key, _)| format!("unbind {key}")).collect();
+        cmds.push("ent_fire ludora_menu Kill".into());
+        let _ = self.tx.send(cmds);
+    }
+
+    /// Render the menu as a CS2 game_text (screen-space HUD text). `rebuild_entity` recreates it
+    /// with the new text; otherwise only re-Display so it stays on screen.
+    fn game_draw(&mut self, rebuild_entity: bool) {
+        self.last_game_draw = Instant::now();
+        if !rebuild_entity {
+            let _ = self.tx.send(vec!["ent_fire ludora_menu Display".into()]);
+            return;
+        }
+        let st = self.shared.lock().unwrap().clone();
+        let mut lines: Vec<String> = vec![format!("LUDORA · menú de mods{}", st.addon.as_ref().map(|a| format!(" ({a})")).unwrap_or_default())];
+        // window of rows around the selection
+        let rows: Vec<usize> = (0..self.items.len()).collect();
+        let pos = rows.iter().position(|&i| i == self.sel).unwrap_or(0);
+        let start = pos.saturating_sub(4).min(rows.len().saturating_sub(9));
+        for &i in rows.iter().skip(start).take(9) {
+            let it = &self.items[i];
+            let line = match &it.act {
+                None => format!("— {} —", it.label),
+                Some(_) => {
+                    let mark = if i == self.sel { ">> " } else { "   " };
+                    match self.value_of(i) {
+                        Some(v) => format!("{mark}{}   < {v} >", it.label),
+                        None => format!("{mark}{}", it.label),
+                    }
+                }
+            };
+            lines.push(line);
+        }
+        if !self.notice.is_empty() && self.notice_t.elapsed() < Duration::from_secs(10) {
+            lines.push(String::new());
+            lines.push(self.notice.chars().take(60).collect());
+        }
+        lines.push("INS cerrar · flechas · Enter".into());
+        let msg: String = lines.join("\\n").replace('"', "'");
+        // the whole console command must stay under CS2's ~512 byte line limit
+        let mut msg = msg;
+        while msg.len() > 360 {
+            msg.pop();
+        }
+        let _ = self.tx.send(vec![
+            "ent_fire ludora_menu Kill".into(),
+            format!("ent_create game_text {{\"targetname\" \"ludora_menu\" \"message\" \"{msg}\" \"x\" \"0.03\" \"y\" \"0.22\" \"color\" \"255 214 120\" \"holdtime\" \"1.2\" \"channel\" \"4\"}}"),
+            "ent_fire ludora_menu Display".into(),
+        ]);
     }
 
     fn move_sel(&mut self, d: i32) {
@@ -889,6 +1009,13 @@ impl ApplicationHandler<UserEvent> for App {
                     g.window.request_redraw();
                 }
             }
+            UserEvent::Connected => {
+                if self.ingame {
+                    let _ = self.tx.send(vec!["bind INS \"echo LUDORA:menu\"".into()]);
+                    self.game_open = false;
+                }
+            }
+            UserEvent::GameKey(k) => self.game_key(&k),
             UserEvent::HotkeyFailed => {
                 self.hotkey_ok = false;
                 self.note("No pude registrar la tecla INS (¿hay otra copia de Ludora menu abierta?).");
@@ -976,6 +1103,17 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.ingame {
+            if self.game_open {
+                if self.last_game_draw.elapsed() > Duration::from_millis(700) {
+                    self.game_draw(false);
+                }
+                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(250)));
+            } else {
+                el.set_control_flow(ControlFlow::Wait);
+            }
+            return;
+        }
         if self.capture.is_some() {
             // hidden windows get no WM_PAINT: draw directly
             el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(200)));
@@ -1104,7 +1242,9 @@ fn main() {
         std::thread::spawn(move || relay(s, t));
     }
     let capture_mode = std::env::args().any(|a| a == "--screenshot");
-    if !capture_mode {
+    let window_mode = std::env::args().any(|a| a == "--window");
+    if !capture_mode && window_mode {
+        // only the external window uses a global INS; in-game mode lets CS2 receive INS
         hotkey_thread(proxy.clone());
     }
     let mut app = App {
@@ -1127,7 +1267,13 @@ fn main() {
         hotkey_ok: true,
         last_items: Instant::now(),
         capture: std::env::args().skip_while(|a| a != "--screenshot").nth(1).map(|p| (PathBuf::from(p), Instant::now())),
+        ingame: !std::env::args().any(|a| a == "--window" || a == "--screenshot"),
+        game_open: false,
+        last_game_draw: Instant::now(),
     };
+    if app.ingame {
+        app.visible = false; // no external window: the menu lives inside the game
+    }
     if app.capture.is_some() {
         app.visible = true;
     } else if std::env::args().any(|a| a == "--hidden") {
