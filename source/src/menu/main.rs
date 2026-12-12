@@ -61,9 +61,10 @@ fn find_cs2() -> Option<PathBuf> {
 }
 
 fn scan_process(st: &mut GameState) {
-    use sysinfo::{ProcessesToUpdate, System};
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut sys = System::new();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    // the command line is not read by default; we need it for -tools / -addon
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
     let p = sys.processes().values().find(|p| p.name().to_string_lossy().eq_ignore_ascii_case("cs2.exe"));
     match p {
         Some(p) => {
@@ -601,9 +602,13 @@ impl App {
         y += 38.0;
         g.rect(12.0, y, W - 24.0, 84.0, 8.0, PANEL);
         g.text(22.0, y + 6.0, "Consola del juego", 11.0, DIM);
-        let tail: Vec<String> = st.lines.iter().rev().filter(|l| !l.trim().is_empty()).take(4).cloned().collect();
+        let noise = |l: &str| l.trim().is_empty() || l.starts_with("====") || l.contains("VConsole") || l.contains("[VConComm]") || l.starts_with("Connection in progress");
+        let tail: Vec<String> = st.lines.iter().rev().filter(|l| !noise(l)).take(4).cloned().collect();
         for (k, l) in tail.iter().rev().enumerate() {
-            let s: String = l.chars().take(78).collect();
+            let mut s: String = l.chars().take(66).collect();
+            if l.chars().count() > 66 {
+                s.push('…');
+            }
             let col = if s.starts_with('>') { [0.55, 0.75, 1.0, 1.0] } else if s.to_lowercase().contains("unknown") || s.to_lowercase().contains("error") || s.to_lowercase().contains("can't") { WARN } else { TXT };
             g.text(22.0, y + 22.0 + k as f32 * 15.0, &s, 12.0, col);
         }
