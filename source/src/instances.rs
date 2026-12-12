@@ -139,19 +139,9 @@ pub fn delete(appid: u32, name: &str) -> Res<Value> {
 pub fn launch(root: &Path, appid: u32, name: &str, args: Vec<String>, config_index: Option<String>, wait_seconds: u64, dry_run: bool) -> Res<Value> {
     let dir = path(appid, name)?;
     let mut v = actions::launch_in(root, appid, &dir, args, config_index, wait_seconds, dry_run)?;
-    // CS2: start the in-game Ludora menu (INS inside the game) next to it
+    // CS2: launch_in already started the Ludora mod menu (tools mode)
     if appid == 730 && !dry_run {
-        if let Some(menu) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("ludora-menu.exe"))).filter(|p| p.is_file()) {
-            let mut c = std::process::Command::new(menu);
-            c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                c.creation_flags(0x00000008 | 0x00000200);
-            }
-            v["ingame_menu"] = serde_json::json!(c.spawn().is_ok());
-            v["ingame_menu_note"] = serde_json::json!("press INS inside the game to open the Ludora menu");
-        }
+        v["mod_menu_note"] = serde_json::json!("the Ludora mod menu is running: INS shows/hides it, its × closes it completely, it exits by itself when the game closes");
     }
     Ok(v)
 }

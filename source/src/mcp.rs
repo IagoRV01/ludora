@@ -11,6 +11,7 @@ recommendations, launching and modding. Profile, friends, chat, support, market,
 Games can be referenced by app id or by name. When the user wants a mod for a game, call mod_guide first: it identifies the engine \
 (local files + PCGamingWiki + Wikidata) and explains how mods are made for it, with tools, folders and anti-cheat warnings; \
 files_* tools are sandboxed to the game's folders and every write is backed up (mod_backups / mod_restore undo it). \
+For Counter-Strike 2 mods, always test through a test instance with the Ludora mod menu (test_instance_launch starts it; INS shows it). \
 Never touch VAC/anti-cheat protected games for online play: test mods offline (-insecure, local servers). \
 ludora never handles Steam passwords: if no account is signed in, ask the user to sign in in the Steam window.";
 

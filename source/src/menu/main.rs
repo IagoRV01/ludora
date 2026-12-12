@@ -206,7 +206,24 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
     {
         shared.lock().unwrap().cs2_dir = find_cs2();
     }
+    let with_game = std::env::args().any(|a| a == "--with-game");
+    let started = Instant::now();
+    let mut seen_game = false;
+    let mut gone_since: Option<Instant> = None;
     loop {
+        if with_game {
+            let running = shared.lock().unwrap().running_pid.is_some();
+            seen_game |= running;
+            if running {
+                gone_since = None;
+            } else if seen_game || started.elapsed() > Duration::from_secs(180) {
+                let t = *gone_since.get_or_insert_with(Instant::now);
+                if t.elapsed() > Duration::from_secs(15) {
+                    mlog("game closed: menu exits with it");
+                    shared.lock().unwrap().quit = true;
+                }
+            }
+        }
         if shared.lock().unwrap().quit {
             if let Some(c) = con.as_mut() {
                 c.close();
@@ -504,7 +521,7 @@ impl App {
         v.push(item("Abrir CS2 en modo pruebas", "Workshop Tools, sin VAC (-insecure), de_dust2", Act::Launch(default_addon)));
         v.push(item("Actualizar lista de mods", "", Act::Refresh));
         v.push(item("Ocultar menú", "También con INS o Esc", Act::Hide));
-        v.push(item("Salir de Ludora menu", "", Act::Quit));
+        v.push(item("Cerrar Ludora menu", "Lo cierra del todo (la × de arriba a la derecha hace lo mismo)", Act::Quit));
         self.items = v;
         if self.sel >= self.items.len() || self.items[self.sel].act.is_none() {
             self.sel = self.items.iter().position(|i| i.act.is_some()).unwrap_or(0);
@@ -715,9 +732,7 @@ impl App {
                     self.set_visible(false)
                 }
             }
-            Act::Quit => {
-                self.shared.lock().unwrap().quit = true;
-            }
+            Act::Quit => self.quit(),
         }
     }
 
@@ -935,6 +950,24 @@ impl App {
         self.scroll = self.scroll.max(0.0);
     }
 
+    fn in_close(m: (f32, f32)) -> bool {
+        m.0 >= W - 46.0 && m.0 <= W - 14.0 && m.1 >= 17.0 && m.1 <= 49.0
+    }
+
+    /// Close the menu completely: clean console disconnect, process exit (no copy left behind).
+    fn quit(&mut self) {
+        mlog("closed by the user");
+        if let Some(g) = &self.gfx {
+            g.window.set_visible(false);
+        }
+        self.shared.lock().unwrap().quit = true;
+        // the worker closes the console socket and exits; this is a safety net if it is stuck
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_secs(3));
+            std::process::exit(0);
+        });
+    }
+
     fn hit(&self, x: f32, y: f32) -> Option<usize> {
         if !(Self::LIST_TOP..Self::LIST_BOTTOM).contains(&y) || !(12.0..W - 12.0).contains(&x) {
             return None;
@@ -957,6 +990,7 @@ impl App {
         let items = self.items.clone();
         let values: Vec<Option<String>> = (0..items.len()).map(|i| self.value_of(i)).collect();
         let (sel, hover, notice, notice_age) = (self.sel, self.hover, self.notice.clone(), self.notice_t.elapsed());
+        let close_hover = Self::in_close(self.mouse);
         let rows: Vec<f32> = (0..items.len()).map(|i| self.row_y(i)).collect();
         let Some(g) = self.gfx.as_mut() else { return };
 
@@ -1006,9 +1040,15 @@ impl App {
             ("CS2 cerrado".to_string(), OFF)
         };
         let pw = g.measure(&pill, 13.0) + 30.0;
-        g.rect(W - pw - 16.0, 20.0, pw, 26.0, 13.0, [col[0] * 0.25, col[1] * 0.25, col[2] * 0.25, 1.0]);
-        g.rect(W - pw - 4.0, 29.0, 8.0, 8.0, 4.0, col);
-        g.text(W - pw + 10.0, 24.0, &pill, 13.0, col);
+        let px = W - pw - 60.0;
+        g.rect(px, 20.0, pw, 26.0, 13.0, [col[0] * 0.25, col[1] * 0.25, col[2] * 0.25, 1.0]);
+        g.rect(px + 12.0, 29.0, 8.0, 8.0, 4.0, col);
+        g.text(px + 26.0, 24.0, &pill, 13.0, col);
+        // close button: quits the menu completely (not just hides it)
+        let close_bg = if close_hover { [0.78, 0.22, 0.22, 1.0] } else { [0.20, 0.21, 0.26, 1.0] };
+        g.rect(W - 46.0, 17.0, 32.0, 32.0, 9.0, close_bg);
+        let cw = g.measure("×", 26.0);
+        g.text(W - 30.0 - cw / 2.0, 16.0, "×", 26.0, TXT);
 
 
         // notice + console
@@ -1097,6 +1137,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.ingame {
                     let _ = self.tx.send(vec!["bind INS \"echo LUDORA:menu\"".into()]);
                     self.game_open = false;
+                } else {
+                    // a previous in-game build bound INS inside CS2; the window menu owns INS globally
+                    let _ = self.tx.send(vec!["unbind INS".into()]);
                 }
             }
             UserEvent::GameKey(k) => self.game_key(&k),
@@ -1109,7 +1152,10 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
         match ev {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                let _ = el;
+                self.quit();
+            }
             WindowEvent::Resized(s) => {
                 // ignore bogus sizes Windows reports for hidden/odd states; the menu has a fixed size
                 if let Some(g) = self.gfx.as_mut() {
@@ -1153,7 +1199,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
-                if self.mouse.1 < 64.0 {
+                if Self::in_close(self.mouse) {
+                    self.quit();
+                } else if self.mouse.1 < 64.0 {
                     if let Some(g) = &self.gfx {
                         let _ = g.window.drag_window();
                     }
@@ -1326,7 +1374,7 @@ fn main() {
         std::thread::spawn(move || relay(s, t));
     }
     let capture_mode = std::env::args().any(|a| a == "--screenshot");
-    let window_mode = std::env::args().any(|a| a == "--window");
+    let window_mode = !std::env::args().any(|a| a == "--ingame");
     if !capture_mode && window_mode {
         // only the external window uses a global INS; in-game mode lets CS2 receive INS
         hotkey_thread(proxy.clone());
@@ -1351,7 +1399,7 @@ fn main() {
         hotkey_ok: true,
         last_items: Instant::now(),
         capture: std::env::args().skip_while(|a| a != "--screenshot").nth(1).map(|p| (PathBuf::from(p), Instant::now())),
-        ingame: !std::env::args().any(|a| a == "--window" || a == "--screenshot"),
+        ingame: std::env::args().any(|a| a == "--ingame"),
         game_open: false,
         last_game_draw: Instant::now(),
     };

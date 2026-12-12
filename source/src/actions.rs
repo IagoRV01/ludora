@@ -402,6 +402,18 @@ pub struct LaunchReq {
     pub base: Option<PathBuf>,
 }
 
+/// Counter-Strike 2 mod testing always goes through the Ludora mod menu: start it (it replaces
+/// any running copy and exits by itself when the game closes).
+pub fn start_cs2_menu() -> Option<bool> {
+    let menu = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("ludora-menu.exe"))).filter(|p| p.is_file())?;
+    let mut c = Command::new(menu);
+    c.arg("--with-game").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    c.creation_flags(DETACHED);
+    no_inherit_stdio();
+    Some(c.spawn().is_ok())
+}
+
 /// Direct launch of the game's own executable from another folder (a test instance).
 pub fn launch_in(root: &Path, appid: u32, dir: &Path, args: Vec<String>, config_index: Option<String>, wait_seconds: u64, dry_run: bool) -> Res<Value> {
     launch(root, LaunchReq { appid, args, mode: "direct".into(), config_index, wait_seconds, dry_run, base: Some(dir.to_path_buf()) })
@@ -489,7 +501,10 @@ pub fn launch(root: &Path, req: LaunchReq) -> Res<Value> {
         }
         std::thread::sleep(std::time::Duration::from_millis(700));
     }
+    // CS2 started for mod testing (tools mode): the Ludora mod menu comes with it
+    let menu = if req.appid == 730 && req.args.iter().any(|a| a.eq_ignore_ascii_case("-tools")) { start_cs2_menu() } else { None };
     Ok(json!({
+        "mod_menu_started": menu,
         "launched": true,
         "appid": req.appid,
         "name": name,
