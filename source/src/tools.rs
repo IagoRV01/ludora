@@ -386,7 +386,7 @@ fn vpk_extract(root: &Path, a: &Value) -> Res<Value> {
         return Ok(json!({"path": e.path, "size": data.len(), "content": text}));
     }
     let max = n(a, "max_files", 5000) as usize;
-    let vname = path.file_name().unwrap().to_string_lossy().replace("_dir.vpk", "").replace(".vpk", "");
+    let vname = path.file_name().unwrap().to_string_lossy().replace("_dir.vpk", "").replace(".vpk", "").replace(".gma", "");
     let tag = opt_app(root, a)?.map(|x| x.to_string()).unwrap_or_else(|| "vpk".into());
     let dest = files::data_dir().join("extracted").join(tag).join(vname);
     let mut written = 0usize;

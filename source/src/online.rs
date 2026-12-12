@@ -448,7 +448,13 @@ pub fn mod_guide(root: &Path, appid: u32, name_hint: Option<String>, refresh: bo
         }
     }
 
-    let anticheat = pcgw.and_then(|p| p.pointer("/middleware/anticheat")).and_then(|v| v.as_str()).map(|s| s.to_string());
+    // PCGamingWiki middleware first; else Steam's own store category 8 ("Valve Anti-Cheat enabled")
+    let vac = info.as_ref().and_then(|i| i.pointer("/common/category/category_8")).map(|v| v.as_str() == Some("1") || v.as_u64() == Some(1)).unwrap_or(false);
+    let anticheat = pcgw
+        .and_then(|p| p.pointer("/middleware/anticheat"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| vac.then(|| "VAC (Steam store category)".to_string()));
     let has_workshop = info.as_ref().and_then(|i| i.pointer("/common/workshop_visible")).and_then(|v| v.as_str()) == Some("1");
     let thunder = thunderstore_match(&name);
 

@@ -584,7 +584,7 @@ pub fn game_status(root: &Path, appid: u32) -> Res<Value> {
     });
     Ok(json!({
         "appid": appid,
-        "name": inst.as_ref().map(|a| a.name.clone()),
+        "name": inst.as_ref().map(|a| a.name.clone()).or_else(|| steam::app_name_from_info(steam::appinfo(root, appid).as_ref())),
         "installed": inst.is_some(),
         "state": inst.as_ref().map(|a| steam::decode_state(a.state_flags())),
         "download_progress": progress,
