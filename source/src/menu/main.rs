@@ -1,0 +1,778 @@
+//! Ludora menu: a small native overlay (Rust + wgpu, own widgets) that the INS key toggles
+//! from anywhere, including while the game has focus. It lists the mods installed for the
+//! game and applies them live through the game's console socket (CS2 in -tools mode),
+//! plus camera and match controls, so a person can test mods one by one without typing.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![allow(dead_code)]
+
+#[path = "../vdf.rs"]
+mod vdf;
+#[path = "../steam.rs"]
+mod steam;
+#[path = "../vconsole.rs"]
+mod vconsole;
+mod gfx;
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Window, WindowId, WindowLevel};
+
+const CS2_APPID: u32 = 730;
+const W: f32 = 520.0;
+const H: f32 = 740.0;
+
+// ---------------------------------------------------------------- colours
+const BG: [f32; 4] = [0.07, 0.075, 0.09, 1.0];
+const PANEL: [f32; 4] = [0.11, 0.115, 0.14, 1.0];
+const SEL: [f32; 4] = [0.20, 0.36, 0.78, 1.0];
+const HOVER: [f32; 4] = [0.16, 0.17, 0.21, 1.0];
+const TXT: [f32; 4] = [0.92, 0.93, 0.95, 1.0];
+const DIM: [f32; 4] = [0.58, 0.61, 0.68, 1.0];
+const HEAD: [f32; 4] = [0.98, 0.76, 0.32, 1.0];
+const OK: [f32; 4] = [0.30, 0.78, 0.45, 1.0];
+const WARN: [f32; 4] = [0.95, 0.64, 0.25, 1.0];
+const OFF: [f32; 4] = [0.45, 0.47, 0.52, 1.0];
+
+// ---------------------------------------------------------------- game state (worker thread)
+
+#[derive(Default, Clone)]
+struct GameState {
+    cs2_dir: Option<PathBuf>,
+    running_pid: Option<u32>,
+    tools_mode: bool,
+    addon: Option<String>,
+    connected: bool,
+    lines: VecDeque<String>,
+}
+
+fn find_cs2() -> Option<PathBuf> {
+    let root = steam::steam_root().ok()?;
+    steam::installed_apps(&root).into_iter().find(|a| a.appid == CS2_APPID).map(|a| a.install_path())
+}
+
+fn scan_process(st: &mut GameState) {
+    use sysinfo::{ProcessesToUpdate, System};
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let p = sys.processes().values().find(|p| p.name().to_string_lossy().eq_ignore_ascii_case("cs2.exe"));
+    match p {
+        Some(p) => {
+            let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
+            st.running_pid = Some(p.pid().as_u32());
+            st.tools_mode = args.iter().any(|a| a.eq_ignore_ascii_case("-tools"));
+            st.addon = args.iter().position(|a| a.eq_ignore_ascii_case("-addon")).and_then(|i| args.get(i + 1)).cloned();
+        }
+        None => {
+            st.running_pid = None;
+            st.tools_mode = false;
+            st.addon = None;
+        }
+    }
+}
+
+fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: EventLoopProxy<UserEvent>) {
+    let mut con: Option<vconsole::VConsole> = None;
+    let mut last_scan = Instant::now() - Duration::from_secs(10);
+    {
+        shared.lock().unwrap().cs2_dir = find_cs2();
+    }
+    loop {
+        if last_scan.elapsed() > Duration::from_millis(1500) {
+            let mut st = shared.lock().unwrap().clone();
+            scan_process(&mut st);
+            let mut g = shared.lock().unwrap();
+            g.running_pid = st.running_pid;
+            g.tools_mode = st.tools_mode;
+            g.addon = st.addon;
+            if g.running_pid.is_none() {
+                con = None;
+                g.connected = false;
+            }
+            drop(g);
+            last_scan = Instant::now();
+            if con.is_none() && shared.lock().unwrap().tools_mode {
+                if let Ok(mut c) = vconsole::VConsole::connect(vconsole::DEFAULT_PORT, Duration::from_millis(300)) {
+                    let backlog = c.read_lines(Duration::from_millis(500), Duration::from_millis(200));
+                    let mut g = shared.lock().unwrap();
+                    g.connected = true;
+                    for l in backlog.into_iter().rev().take(20).rev() {
+                        g.lines.push_back(l);
+                    }
+                    con = Some(c);
+                    let _ = proxy.send_event(UserEvent::Changed);
+                }
+            }
+        }
+        if let Some(c) = con.as_mut() {
+            while let Ok(cmds) = rx.try_recv() {
+                for cmd in cmds {
+                    if c.send(&cmd).is_err() {
+                        break;
+                    }
+                    shared.lock().unwrap().lines.push_back(format!("> {cmd}"));
+                }
+            }
+            let lines = c.read_lines(Duration::from_millis(40), Duration::from_millis(20));
+            if !lines.is_empty() {
+                let mut g = shared.lock().unwrap();
+                for l in lines {
+                    g.lines.push_back(l);
+                }
+                while g.lines.len() > 200 {
+                    g.lines.pop_front();
+                }
+                drop(g);
+                let _ = proxy.send_event(UserEvent::Changed);
+            }
+            if c.closed {
+                con = None;
+                shared.lock().unwrap().connected = false;
+            }
+        } else {
+            while rx.try_recv().is_ok() {}
+            std::thread::sleep(Duration::from_millis(120));
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+// ---------------------------------------------------------------- global INS hotkey
+
+#[derive(Debug, Clone, Copy)]
+enum UserEvent {
+    Toggle,
+    Changed,
+    HotkeyFailed,
+}
+
+#[cfg(windows)]
+fn hotkey_thread(proxy: EventLoopProxy<UserEvent>) {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, MOD_NOREPEAT, VK_INSERT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY};
+    std::thread::spawn(move || unsafe {
+        if RegisterHotKey(std::ptr::null_mut(), 1, MOD_NOREPEAT, VK_INSERT as u32) == 0 {
+            let _ = proxy.send_event(UserEvent::HotkeyFailed);
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+            if msg.message == WM_HOTKEY {
+                let _ = proxy.send_event(UserEvent::Toggle);
+            }
+        }
+    });
+}
+#[cfg(not(windows))]
+fn hotkey_thread(_proxy: EventLoopProxy<UserEvent>) {}
+
+// ---------------------------------------------------------------- menu items
+
+#[derive(Clone)]
+enum Act {
+    Model { addon: String, path: String },
+    Exec(String),
+    Cmds(Vec<String>),
+    Dist,
+    Pitch,
+    Yaw,
+    Front,
+    Launch(Option<String>),
+    Refresh,
+    Hide,
+    Quit,
+}
+
+#[derive(Clone)]
+struct Item {
+    label: String,
+    detail: String,
+    act: Option<Act>, // None = section header
+}
+
+fn header(t: &str) -> Item {
+    Item { label: t.into(), detail: String::new(), act: None }
+}
+fn item(l: &str, d: &str, a: Act) -> Item {
+    Item { label: l.into(), detail: d.into(), act: Some(a) }
+}
+
+/// Models (*.vmdl_c under models/, outside ref/) of every local addon, and Ludora's cfg files.
+fn discover(cs2: &Path) -> (Vec<(String, String)>, Vec<String>) {
+    let mut models = Vec::new();
+    let addons = cs2.join("game").join("csgo_addons");
+    if let Ok(rd) = std::fs::read_dir(&addons) {
+        for a in rd.flatten() {
+            let name = a.file_name().to_string_lossy().to_string();
+            let mdir = a.path().join("models");
+            for e in walkdir::WalkDir::new(&mdir).max_depth(4).into_iter().flatten() {
+                let p = e.path();
+                let rel = p.strip_prefix(a.path()).unwrap_or(p).to_string_lossy().replace('\\', "/");
+                if rel.ends_with(".vmdl_c") && !rel.contains("/ref/") && !rel.contains("_physics") {
+                    models.push((name.clone(), rel.trim_end_matches("_c").to_string()));
+                }
+            }
+        }
+    }
+    let mut cfgs = Vec::new();
+    if let Ok(rd) = std::fs::read_dir(cs2.join("game").join("csgo").join("cfg")) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().to_string();
+            if n.starts_with("ludora_") && n.ends_with(".cfg") {
+                cfgs.push(n.trim_end_matches(".cfg").to_string());
+            }
+        }
+    }
+    models.sort();
+    cfgs.sort();
+    (models, cfgs)
+}
+
+fn pretty(path: &str) -> String {
+    let stem = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".vmdl");
+    let mut c = stem.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => stem.into(),
+    }
+}
+
+// ---------------------------------------------------------------- app
+
+struct App {
+    proxy: EventLoopProxy<UserEvent>,
+    gfx: Option<gfx::Gfx>,
+    shared: Arc<Mutex<GameState>>,
+    tx: Sender<Vec<String>>,
+    items: Vec<Item>,
+    sel: usize,
+    hover: Option<usize>,
+    scroll: f32,
+    mouse: (f32, f32),
+    visible: bool,
+    notice: String,
+    notice_t: Instant,
+    confirm: Option<usize>,
+    dist: i32,
+    pitch: i32,
+    yaw: i32,
+    hotkey_ok: bool,
+    last_items: Instant,
+    capture: Option<(PathBuf, Instant)>,
+}
+
+impl App {
+    fn rebuild(&mut self) {
+        let st = self.shared.lock().unwrap().clone();
+        let mut v = vec![header("MODS")];
+        if let Some(cs2) = &st.cs2_dir {
+            let (models, cfgs) = discover(cs2);
+            if models.is_empty() && cfgs.is_empty() {
+                v.push(Item { label: "No hay mods instalados".into(), detail: "Pídele a tu IA que cree uno con Ludora".into(), act: Some(Act::Refresh) });
+            }
+            for (addon, path) in models {
+                let active = st.tools_mode && st.addon.as_deref() == Some(addon.as_str());
+                let d = if active { format!("Ponerte este modelo · {path}") } else { format!("Abre CS2 con el addon '{addon}' para probarlo") };
+                v.push(item(&pretty(&path), &d, Act::Model { addon, path }));
+            }
+            for c in cfgs {
+                v.push(item(&format!("Config: {}", c.trim_start_matches("ludora_")), &format!("exec {c}"), Act::Exec(c)));
+            }
+        } else {
+            v.push(Item { label: "Counter-Strike 2 no está instalado".into(), detail: String::new(), act: Some(Act::Refresh) });
+        }
+        v.push(header("CÁMARA"));
+        v.push(item("Tercera persona", "Verte desde fuera", Act::Cmds(vec!["sv_cheats 1".into(), "thirdperson".into()])));
+        v.push(item("Primera persona", "Volver a la vista normal", Act::Cmds(vec!["firstperson".into()])));
+        v.push(item("Distancia", "← → para alejar o acercar", Act::Dist));
+        v.push(item("Altura", "← → para mirar más desde arriba", Act::Pitch));
+        v.push(item("Ángulo", "← → para girar alrededor", Act::Yaw));
+        v.push(item("Ver de frente", "La cámara mira a tu cara", Act::Front));
+        v.push(header("PARTIDA"));
+        v.push(item("Terminar calentamiento", "mp_warmup_end", Act::Cmds(vec!["mp_warmup_end".into()])));
+        v.push(item("Quitar bots", "bot_kick", Act::Cmds(vec!["bot_kick".into()])));
+        v.push(item("Añadir bot CT", "bot_add_ct", Act::Cmds(vec!["bot_add_ct".into()])));
+        v.push(item("Añadir bot T", "bot_add_t", Act::Cmds(vec!["bot_add_t".into()])));
+        v.push(item("Volar (noclip)", "Atravesar paredes, otra vez para salir", Act::Cmds(vec!["sv_cheats 1".into(), "noclip".into()])));
+        v.push(item("Reiniciar partida", "mp_restartgame 1", Act::Cmds(vec!["mp_restartgame 1".into()])));
+        v.push(header("LUDORA"));
+        let default_addon = st.addon.clone().or_else(|| st.cs2_dir.as_ref().and_then(|c| discover(c).0.first().map(|m| m.0.clone())));
+        v.push(item("Abrir CS2 en modo pruebas", "Workshop Tools, sin VAC (-insecure), de_dust2", Act::Launch(default_addon)));
+        v.push(item("Actualizar lista de mods", "", Act::Refresh));
+        v.push(item("Ocultar menú", "También con INS o Esc", Act::Hide));
+        v.push(item("Salir de Ludora menu", "", Act::Quit));
+        self.items = v;
+        if self.sel >= self.items.len() || self.items[self.sel].act.is_none() {
+            self.sel = self.items.iter().position(|i| i.act.is_some()).unwrap_or(0);
+        }
+        self.last_items = Instant::now();
+    }
+
+    fn note(&mut self, s: impl Into<String>) {
+        self.notice = s.into();
+        self.notice_t = Instant::now();
+    }
+
+    fn send(&mut self, cmds: Vec<String>) -> bool {
+        let st = self.shared.lock().unwrap().clone();
+        if !st.connected {
+            if st.running_pid.is_some() && !st.tools_mode {
+                self.note("CS2 está abierto en modo normal: usa «Abrir CS2 en modo pruebas».");
+            } else if st.running_pid.is_some() {
+                self.note("Conectando con la consola de CS2… espera a que cargue el mapa.");
+            } else {
+                self.note("CS2 está cerrado: usa «Abrir CS2 en modo pruebas».");
+            }
+            return false;
+        }
+        let _ = self.tx.send(cmds);
+        true
+    }
+
+    fn launch(&mut self, addon: Option<String>, idx: usize) {
+        let st = self.shared.lock().unwrap().clone();
+        let Some(cs2) = st.cs2_dir.clone() else { return self.note("No encuentro Counter-Strike 2.") };
+        if let Some(pid) = st.running_pid {
+            if self.confirm != Some(idx) {
+                self.confirm = Some(idx);
+                return self.note("CS2 ya está abierto. Pulsa Enter otra vez para cerrarlo y abrirlo en modo pruebas.");
+            }
+            let mut sys = sysinfo::System::new();
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            if let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) {
+                p.kill();
+            }
+            std::thread::sleep(Duration::from_secs(3));
+        }
+        self.confirm = None;
+        let bin = cs2.join("game").join("bin").join("win64");
+        let mut args = vec!["-steam".to_string(), "-tools".into(), "-insecure".into(), "-condebug".into()];
+        if let Some(a) = &addon {
+            args.push("-addon".into());
+            args.push(a.clone());
+        }
+        args.extend(["+map".into(), "de_dust2".into()]);
+        let mut c = std::process::Command::new(bin.join("cs2.exe"));
+        c.args(&args).current_dir(&bin).env("SteamAppId", "730").env("SteamGameId", "730");
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x00000008 | 0x00000200);
+        }
+        match c.spawn() {
+            Ok(_) => self.note(format!("Abriendo CS2 en modo pruebas{}… tarda un poco.", addon.map(|a| format!(" con el addon '{a}'")).unwrap_or_default())),
+            Err(e) => self.note(format!("No pude abrir CS2: {e}")),
+        }
+    }
+
+    fn activate(&mut self, idx: usize) {
+        let Some(act) = self.items.get(idx).and_then(|i| i.act.clone()) else { return };
+        if !matches!(act, Act::Launch(_) | Act::Model { .. }) {
+            self.confirm = None;
+        }
+        match act {
+            Act::Model { addon, path } => {
+                let st = self.shared.lock().unwrap().clone();
+                if st.tools_mode && st.addon.as_deref() == Some(addon.as_str()) {
+                    if self.send(vec!["sv_cheats 1".into(), format!("setmodel {path}")]) {
+                        self.note(format!("Modelo {} aplicado. Usa «Tercera persona» para verte.", pretty(&path)));
+                    }
+                } else {
+                    self.launch(Some(addon), idx);
+                }
+            }
+            Act::Exec(c) => {
+                if self.send(vec![format!("exec {c}")]) {
+                    self.note(format!("Ejecutado {c}."));
+                }
+            }
+            Act::Cmds(c) => {
+                let label = self.items[idx].label.clone();
+                if self.send(c) {
+                    self.note(format!("{label}: hecho."));
+                }
+            }
+            Act::Dist | Act::Pitch | Act::Yaw => self.adjust(idx, 0),
+            Act::Front => {
+                self.yaw = 180;
+                self.send(vec!["sv_cheats 1".into(), "thirdperson".into(), "cam_idealyaw 180".into()]);
+            }
+            Act::Launch(a) => self.launch(a, idx),
+            Act::Refresh => {
+                self.rebuild();
+                self.note("Lista actualizada.");
+            }
+            Act::Hide => self.set_visible(false),
+            Act::Quit => std::process::exit(0),
+        }
+    }
+
+    fn adjust(&mut self, idx: usize, dir: i32) {
+        let cmd = match self.items[idx].act {
+            Some(Act::Dist) => {
+                self.dist = (self.dist + dir * 15).clamp(30, 400);
+                format!("cam_idealdist {}", self.dist)
+            }
+            Some(Act::Pitch) => {
+                self.pitch = (self.pitch + dir * 5).clamp(-60, 80);
+                format!("cam_idealpitch {}", self.pitch)
+            }
+            Some(Act::Yaw) => {
+                self.yaw = (self.yaw + dir * 15 + 360) % 360;
+                format!("cam_idealyaw {}", if self.yaw > 180 { self.yaw - 360 } else { self.yaw })
+            }
+            _ => return,
+        };
+        self.send(vec!["sv_cheats 1".into(), "thirdperson".into(), cmd]);
+    }
+
+    fn value_of(&self, idx: usize) -> Option<String> {
+        match self.items[idx].act {
+            Some(Act::Dist) => Some(self.dist.to_string()),
+            Some(Act::Pitch) => Some(format!("{}°", self.pitch)),
+            Some(Act::Yaw) => Some(format!("{}°", if self.yaw > 180 { self.yaw - 360 } else { self.yaw })),
+            _ => None,
+        }
+    }
+
+    fn set_visible(&mut self, v: bool) {
+        self.visible = v;
+        if let Some(g) = &self.gfx {
+            g.window.set_visible(v);
+            if v {
+                g.window.focus_window();
+                g.window.request_redraw();
+            }
+        }
+        if v {
+            self.rebuild();
+        }
+    }
+
+    fn move_sel(&mut self, d: i32) {
+        let n = self.items.len() as i32;
+        let mut i = self.sel as i32;
+        for _ in 0..n {
+            i = (i + d + n) % n;
+            if self.items[i as usize].act.is_some() {
+                break;
+            }
+        }
+        self.sel = i as usize;
+        self.ensure_visible();
+    }
+
+    // layout ------------------------------------------------------
+    const LIST_TOP: f32 = 78.0;
+    const LIST_BOTTOM: f32 = H - 168.0;
+
+    fn row_h(it: &Item) -> f32 {
+        if it.act.is_none() { 34.0 } else { 46.0 }
+    }
+
+    fn row_y(&self, idx: usize) -> f32 {
+        Self::LIST_TOP + self.items[..idx].iter().map(Self::row_h).sum::<f32>() - self.scroll
+    }
+
+    fn ensure_visible(&mut self) {
+        let y = self.row_y(self.sel);
+        let h = Self::row_h(&self.items[self.sel]);
+        if y < Self::LIST_TOP {
+            self.scroll -= Self::LIST_TOP - y;
+        } else if y + h > Self::LIST_BOTTOM {
+            self.scroll += y + h - Self::LIST_BOTTOM;
+        }
+        self.scroll = self.scroll.max(0.0);
+    }
+
+    fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        if !(Self::LIST_TOP..Self::LIST_BOTTOM).contains(&y) || !(12.0..W - 12.0).contains(&x) {
+            return None;
+        }
+        (0..self.items.len()).find(|&i| {
+            let ry = self.row_y(i);
+            self.items[i].act.is_some() && y >= ry && y < ry + Self::row_h(&self.items[i])
+        })
+    }
+
+    fn draw(&mut self) {
+        let st = self.shared.lock().unwrap().clone();
+        if self.last_items.elapsed() > Duration::from_secs(3) {
+            self.rebuild();
+        }
+        let items = self.items.clone();
+        let values: Vec<Option<String>> = (0..items.len()).map(|i| self.value_of(i)).collect();
+        let (sel, hover, notice, notice_age) = (self.sel, self.hover, self.notice.clone(), self.notice_t.elapsed());
+        let rows: Vec<f32> = (0..items.len()).map(|i| self.row_y(i)).collect();
+        let Some(g) = self.gfx.as_mut() else { return };
+
+        // header
+        g.rect(0.0, 0.0, W, 64.0, 0.0, PANEL);
+        g.text(20.0, 12.0, "Ludora", 24.0, TXT);
+        g.text(20.0, 41.0, "Counter-Strike 2 · menú de mods", 13.0, DIM);
+        let (pill, col) = if st.connected {
+            (format!("Conectado{}", st.addon.as_ref().map(|a| format!(" · {a}")).unwrap_or_default()), OK)
+        } else if st.running_pid.is_some() && st.tools_mode {
+            ("Conectando…".to_string(), WARN)
+        } else if st.running_pid.is_some() {
+            ("CS2 en modo normal".to_string(), WARN)
+        } else {
+            ("CS2 cerrado".to_string(), OFF)
+        };
+        let pw = g.measure(&pill, 13.0) + 30.0;
+        g.rect(W - pw - 16.0, 20.0, pw, 26.0, 13.0, [col[0] * 0.25, col[1] * 0.25, col[2] * 0.25, 1.0]);
+        g.rect(W - pw - 4.0, 29.0, 8.0, 8.0, 4.0, col);
+        g.text(W - pw + 10.0, 24.0, &pill, 13.0, col);
+
+        // list
+        for (i, it) in items.iter().enumerate() {
+            let y = rows[i];
+            let h = Self::row_h(it);
+            if y + h < Self::LIST_TOP || y > Self::LIST_BOTTOM {
+                continue;
+            }
+            match &it.act {
+                None => {
+                    g.text(22.0, y + 12.0, &it.label, 12.0, HEAD);
+                }
+                Some(_) => {
+                    let bg = if i == sel { Some(SEL) } else if Some(i) == hover { Some(HOVER) } else { None };
+                    if let Some(c) = bg {
+                        g.rect(12.0, y + 2.0, W - 24.0, h - 4.0, 9.0, c);
+                    }
+                    g.text(26.0, y + 6.0, &it.label, 16.0, TXT);
+                    if !it.detail.is_empty() {
+                        let d: String = it.detail.chars().take(62).collect();
+                        g.text(26.0, y + 26.0, &d, 12.0, if i == sel { [0.85, 0.89, 1.0, 1.0] } else { DIM });
+                    }
+                    if let Some(v) = &values[i] {
+                        let t = format!("‹  {v}  ›");
+                        let tw = g.measure(&t, 15.0);
+                        g.text(W - 34.0 - tw, y + 13.0, &t, 15.0, TXT);
+                    }
+                }
+            }
+        }
+        // fade edges of the list
+        g.rect(0.0, 64.0, W, Self::LIST_TOP - 64.0, 0.0, BG);
+        g.rect(0.0, Self::LIST_BOTTOM, W, H - Self::LIST_BOTTOM, 0.0, BG);
+
+        // notice + console
+        let mut y = Self::LIST_BOTTOM + 8.0;
+        if !notice.is_empty() && notice_age < Duration::from_secs(12) {
+            g.rect(12.0, y, W - 24.0, 30.0, 8.0, [0.16, 0.13, 0.07, 1.0]);
+            let n: String = notice.chars().take(70).collect();
+            g.text(22.0, y + 7.0, &n, 13.0, HEAD);
+        }
+        y += 38.0;
+        g.rect(12.0, y, W - 24.0, 84.0, 8.0, PANEL);
+        g.text(22.0, y + 6.0, "Consola del juego", 11.0, DIM);
+        let tail: Vec<String> = st.lines.iter().rev().filter(|l| !l.trim().is_empty()).take(4).cloned().collect();
+        for (k, l) in tail.iter().rev().enumerate() {
+            let s: String = l.chars().take(78).collect();
+            let col = if s.starts_with('>') { [0.55, 0.75, 1.0, 1.0] } else if s.to_lowercase().contains("unknown") || s.to_lowercase().contains("error") || s.to_lowercase().contains("can't") { WARN } else { TXT };
+            g.text(22.0, y + 22.0 + k as f32 * 15.0, &s, 12.0, col);
+        }
+        if tail.is_empty() {
+            g.text(22.0, y + 26.0, "Sin conexión: abre CS2 en modo pruebas para ver aquí lo que responde.", 12.0, DIM);
+        }
+        let capture = self.capture.clone();
+        let hint = if self.hotkey_ok { "↑↓ elegir   Enter aplicar   ← → ajustar   INS / Esc ocultar" } else { "INS no disponible (¿otra copia abierta?)   Esc ocultar" };
+        let hw = g.measure(hint, 12.0);
+        g.text((W - hw) / 2.0, H - 26.0, hint, 12.0, DIM);
+        match capture {
+            // wait for the worker's first scan so the status is real
+            Some((path, t0)) if t0.elapsed() > Duration::from_millis(2500) => {
+                let r = g.capture(BG, &path);
+                println!("{}", r.map(|_| format!("captured {}", path.display())).unwrap_or_else(|e| e));
+                std::process::exit(0);
+            }
+            Some(_) => {
+                g.capture(BG, Path::new("NUL")).ok();
+            }
+            None => g.frame(BG),
+        }
+    }
+}
+
+impl ApplicationHandler<UserEvent> for App {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.gfx.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title("Ludora menu")
+            .with_inner_size(LogicalSize::new(W as f64, H as f64))
+            .with_position(LogicalPosition::new(40.0, 70.0))
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_window_level(WindowLevel::AlwaysOnTop)
+            .with_visible(self.capture.is_none());
+        let window = Arc::new(el.create_window(attrs).expect("window"));
+        self.gfx = Some(gfx::Gfx::new(window.clone(), (W, H)));
+        self.rebuild();
+        self.note("Ludora menu listo: INS lo abre y lo cierra, también dentro del juego.");
+        window.request_redraw();
+    }
+
+    fn user_event(&mut self, _el: &ActiveEventLoop, ev: UserEvent) {
+        match ev {
+            UserEvent::Toggle => {
+                let v = !self.visible;
+                self.set_visible(v);
+            }
+            UserEvent::Changed => {
+                if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+            }
+            UserEvent::HotkeyFailed => {
+                self.hotkey_ok = false;
+                self.note("No pude registrar la tecla INS (¿hay otra copia de Ludora menu abierta?).");
+            }
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, ev: WindowEvent) {
+        match ev {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                // ignore bogus sizes Windows reports for hidden/odd states; the menu has a fixed size
+                if let Some(g) = self.gfx.as_mut() {
+                    let want = ((W * g.scale).round() as u32, (H * g.scale).round() as u32);
+                    if (s.width, s.height) == want || (s.width > 0 && s.width < 4096 && s.height < 4096 && self.capture.is_none()) {
+                        g.resize(s.width.min(want.0.max(s.width)), s.height);
+                    }
+                }
+            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(g) = self.gfx.as_mut() {
+                    g.scale = scale_factor as f32;
+                }
+            }
+            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                match event.logical_key {
+                    Key::Named(NamedKey::ArrowUp) => self.move_sel(-1),
+                    Key::Named(NamedKey::ArrowDown) => self.move_sel(1),
+                    Key::Named(NamedKey::ArrowLeft) => self.adjust(self.sel, -1),
+                    Key::Named(NamedKey::ArrowRight) => self.adjust(self.sel, 1),
+                    Key::Named(NamedKey::Enter) | Key::Named(NamedKey::Space) => self.activate(self.sel),
+                    Key::Named(NamedKey::Escape) => self.set_visible(false),
+                    Key::Named(NamedKey::PageDown) => (0..6).for_each(|_| self.move_sel(1)),
+                    Key::Named(NamedKey::PageUp) => (0..6).for_each(|_| self.move_sel(-1)),
+                    _ => {}
+                }
+                if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let s = self.gfx.as_ref().map(|g| g.scale).unwrap_or(1.0);
+                self.mouse = (position.x as f32 / s, position.y as f32 / s);
+                let h = self.hit(self.mouse.0, self.mouse.1);
+                if h != self.hover {
+                    self.hover = h;
+                    if let Some(g) = &self.gfx {
+                        g.window.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
+                if self.mouse.1 < 64.0 {
+                    if let Some(g) = &self.gfx {
+                        let _ = g.window.drag_window();
+                    }
+                } else if let Some(i) = self.hit(self.mouse.0, self.mouse.1) {
+                    self.sel = i;
+                    // click on the ‹ › arrows adjusts values
+                    if self.value_of(i).is_some() && self.mouse.0 > W - 160.0 {
+                        let dir = if self.mouse.0 > W - 70.0 { 1 } else { -1 };
+                        self.adjust(i, dir);
+                    } else {
+                        self.activate(i);
+                    }
+                }
+                if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let d = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y * 46.0,
+                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
+                };
+                let content: f32 = self.items.iter().map(Self::row_h).sum();
+                self.scroll = (self.scroll - d).clamp(0.0, (content - (Self::LIST_BOTTOM - Self::LIST_TOP)).max(0.0));
+                if let Some(g) = &self.gfx {
+                    g.window.request_redraw();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.capture.is_some() {
+            // hidden windows get no WM_PAINT: draw directly
+            el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(200)));
+            if self.gfx.is_some() {
+                self.draw();
+            }
+            return;
+        }
+        if self.visible {
+            el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(400)));
+            if let Some(g) = &self.gfx {
+                g.window.request_redraw();
+            }
+        } else {
+            el.set_control_flow(ControlFlow::Wait);
+        }
+    }
+}
+
+fn main() {
+    let el = EventLoop::<UserEvent>::with_user_event().build().expect("event loop");
+    let proxy = el.create_proxy();
+    let shared = Arc::new(Mutex::new(GameState::default()));
+    let (tx, rx) = channel();
+    {
+        let s = shared.clone();
+        let p = proxy.clone();
+        std::thread::spawn(move || worker(s, rx, p));
+    }
+    hotkey_thread(proxy.clone());
+    let mut app = App {
+        proxy,
+        gfx: None,
+        shared,
+        tx,
+        items: Vec::new(),
+        sel: 1,
+        hover: None,
+        scroll: 0.0,
+        mouse: (0.0, 0.0),
+        visible: true,
+        notice: String::new(),
+        notice_t: Instant::now(),
+        confirm: None,
+        dist: 110,
+        pitch: 12,
+        yaw: 0,
+        hotkey_ok: true,
+        last_items: Instant::now(),
+        capture: std::env::args().skip_while(|a| a != "--screenshot").nth(1).map(|p| (PathBuf::from(p), Instant::now())),
+    };
+    if app.capture.is_some() {
+        app.visible = true;
+    }
+    el.run_app(&mut app).expect("run");
+}

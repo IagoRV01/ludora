@@ -10,5 +10,5 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'tests failed' }
 } finally { Pop-Location }
 New-Item -ItemType Directory -Force (Join-Path $root 'target') | Out-Null
-Copy-Item (Join-Path $root 'debug/cargo/release/ludora.exe') (Join-Path $root 'target/ludora.exe') -Force
+foreach ($b in "ludora", "ludora-menu") { Copy-Item (Join-Path $root "debug/cargo/release/$b.exe") (Join-Path $root "target/$b.exe") -Force }
 Write-Host "OK -> $(Join-Path $root 'target/ludora.exe')"

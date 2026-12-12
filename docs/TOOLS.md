@@ -125,6 +125,16 @@ Workshop items uploaded through Ludora (id, title, visibility, url) so an agent 
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
 
+## `game_console`
+
+Send console commands to a running Source 2 game started in tools mode (CS2: -tools) and return what the console printed: test a mod live (setmodel, thirdperson, map, exec...), read errors, check cvars. Local socket 127.0.0.1:29000 (VConsole).
+
+| arg | type | default | description |
+|---|---|---|---|
+| commands **required** | array/string |  | one command or a list, e.g. ["sv_cheats 1", "thirdperson"] |
+| wait_ms | integer | 1500 | how long to collect output |
+| port | integer | 29000 |  |
+
 ## `game_logs`
 
 Find a game's log files (Source console.log, Unity Player.log, BepInEx/MelonLoader logs, crash dumps, ludora direct-launch logs) and return the tail of the newest one.

@@ -18,6 +18,7 @@ mod recommend;
 mod steam;
 mod store;
 mod tools;
+mod vconsole;
 mod vdf;
 mod vpk;
 mod workshop;
@@ -41,6 +42,7 @@ const ALIASES: &[(&str, &str)] = &[
     ("stop", "stop_game"),
     ("search", "store_search"),
     ("logs", "game_logs"),
+    ("console", "game_console"),
     ("workshop", "workshop_items"),
     ("ls", "files_list"),
     ("cat", "files_read"),

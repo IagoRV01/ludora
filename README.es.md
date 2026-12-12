@@ -35,18 +35,24 @@ Los datos de internet se guardan en caché 14 días. `engine_guide` explica un m
 
 Si se apaga el PC, el trabajo de un agente no debería perderse. `workshop_upload` guarda la carpeta de un mod en la Workshop de Steam con la API oficial de Steamworks, usando el cliente de Steam que ya tienes iniciado en tu PC. **Siempre lo sube en privado**: rechaza las opciones de solo amigos, oculto y público. Una persona real revisa el objeto en su página de la Workshop y lo hace público desde ahí. `workshop_my_uploads` lista lo que se ha subido para que el agente pueda actualizarlo después (`item_id`). `dry_run` comprueba que la cuenta puede subir contenido para ese juego, sin crear nada.
 
+## Menú de pruebas para personas (INS)
+
+`target/ludora-menu.exe` es un menú nativo pequeño (Rust + GPU, con sus propios elementos) que se abre y se cierra con la tecla **INS** desde cualquier sitio, también con el juego en primer plano. Lista los mods instalados del juego (en CS2: cada modelo de tus addons locales y los `.cfg` de Ludora) para probarlos uno a uno. También tiene controles de cámara (primera/tercera persona, distancia, altura, ángulo, vista de frente) y de partida (bots, calentamiento, noclip, reiniciar), y un botón que abre CS2 en modo pruebas (Workshop Tools, `-insecure` y el addon del mod). Habla con el juego por la consola local del modo herramientas y muestra lo que responde. Los agentes tienen la misma consola con la herramienta `game_console`.
+
+![Menú de Ludora](docs/examples/11_menu.png)
+
 ## Verlo en acción
 
 En [docs/examples](docs/examples/README.es.md) hay capturas reales de una IA convirtiendo a Puro de *Changed* en un modelo de jugador de Counter-Strike 2, con cámara en tercera persona, usando Ludora paso a paso.
 
-## Herramientas (32)
+## Herramientas (33)
 
 | Área | Herramientas |
 |---|---|
 | Resumen | `status`, `list_installed`, `list_library`, `game_info`, `game_status` |
 | Saber modear | `mod_guide` (motor + cómo modearlo, con fuentes de internet), `engine_guide` |
 | Descubrir | `store_search` (por nombre, etiquetas, precio y orden), `store_browse` (más vendidos, novedades, ofertas, próximamente), `recommend_games` (según tus horas de juego, parecidos a un juego o por etiquetas), `list_tags`, `store_details` |
-| Jugar | `launch_game` (a través del cliente, o `direct` guardando un log), `stop_game`, `set_launch_options` |
+| Jugar | `launch_game` (a través del cliente, o `direct` guardando un log), `stop_game`, `set_launch_options`, `game_console` (consola en directo en modo herramientas) |
 | Cliente | `client_action`: instalar, verificar, páginas de tienda/biblioteca/Workshop, propiedades, descargas, iniciar (en la bandeja), cerrar (sin desinstalar) |
 | Mods | `files_list/read/search/write/delete` (limitados a las carpetas del juego), `mod_backups`, `mod_restore` (deshace cada cambio) |
 | Archivos | `vpk_list`, `vpk_extract`, `vpk_pack` (VPK v1/v2 de Source, .gma de Garry's Mod) |

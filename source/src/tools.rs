@@ -90,6 +90,12 @@ pub fn catalogue() -> Vec<Tool> {
         Tool { name: "workshop_my_uploads", writes: false,
             description: "Workshop items uploaded through Ludora (id, title, visibility, url) so an agent can find and update its earlier work.",
             schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
+        Tool { name: "game_console", writes: false,
+            description: "Send console commands to a running Source 2 game started in tools mode (CS2: -tools) and return what the console printed: test a mod live (setmodel, thirdperson, map, exec...), read errors, check cvars. Local socket 127.0.0.1:29000 (VConsole).",
+            schema: json!({"type": "object", "required": ["commands"], "properties": {
+                "commands": {"type": ["array", "string"], "items": {"type": "string"}, "description": "one command or a list, e.g. [\"sv_cheats 1\", \"thirdperson\"]"},
+                "wait_ms": {"type": "integer", "default": 1500, "description": "how long to collect output"},
+                "port": {"type": "integer", "default": 29000}}}) },
         Tool { name: "game_logs", writes: false,
             description: "Find a game's log files (Source console.log, Unity Player.log, BepInEx/MelonLoader logs, crash dumps, ludora direct-launch logs) and return the tail of the newest one.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "tail_lines": {"type": "integer", "default": 80}}}) },
@@ -301,6 +307,15 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
             })
         }
         "workshop_my_uploads" => Ok(crate::workshop::my_uploads(opt_app(&root, a)?)),
+        "game_console" => {
+            let cmds: Vec<String> = match a.get("commands") {
+                Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+                Some(Value::String(s)) => s.split(';').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+                _ => return Err("missing 'commands'".into()),
+            };
+            let out = crate::vconsole::run(n(a, "port", 29000) as u16, &cmds, n(a, "wait_ms", 1500))?;
+            Ok(json!({"sent": cmds, "output_lines": out.len(), "output": out}))
+        }
         "game_logs" => game_logs(&root, app(&root, a)?, n(a, "tail_lines", 80) as usize),
         "files_list" => {
             let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;

@@ -53,6 +53,10 @@ Capturas reales de una sesión, con los datos personales censurados. Tarea que s
 
 ![10_workshop_my_uploads.png](10_workshop_my_uploads.png)
 
+### ludora-menu: el menú de INS para personas (mods, cámara, partida, abrir en modo pruebas)
+
+![11_menu.png](11_menu.png)
+
 ---
 
 Créditos del modelo: playermodel de Puro de DamKung13 (Workshop de Garry's Mod); Puro y *Changed* son de DragonSnow. El modelo convertido es para uso personal y no se redistribuye aquí.

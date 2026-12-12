@@ -26,6 +26,7 @@ Escopo: **só jogos**. Biblioteca, explorar a loja, recomendações, abrir jogos
 7. Desfazer tudo: `mod_restore app=550`.
 
 ## Regras
+- Testar ao vivo: abra o CS2 com `-tools -insecure -addon <addon>` (launch_game mode=direct) e depois `game_console commands=["sv_cheats 1","setmodel models/x/x.vmdl","thirdperson"]` devolve o que o console imprimiu. A pessoa pode fazer o mesmo com o menu do Ludora (INS).
 - Salve seu trabalho: `workshop_upload app=<id> content_dir=<pasta> title=...` guarda o mod na Workshop como item privado (nunca público; quem publica é a pessoa). Atualize depois com o `item_id` de `workshop_my_uploads`.
 - Dá para indicar um jogo pelo id ou pelo nome. Se o nome for ambíguo, o erro lista os candidatos.
 - As ferramentas de arquivos ficam presas a uma pasta raiz: `install`, `workshop`, `userdata` (só a pasta desse jogo), `sourcemods`, `steam` (somente leitura; os arquivos de login, perfil, amigos e cookies ficam escondidos), `data`.

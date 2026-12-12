@@ -53,6 +53,10 @@ Real captures from one session (personal data redacted). Task given to the AI: *
 
 ![10_workshop_my_uploads.png](10_workshop_my_uploads.png)
 
+### ludora-menu: the INS menu for people (mods, camera, match, test-mode launch)
+
+![11_menu.png](11_menu.png)
+
 ---
 
 Model credits: Puro playermodel by DamKung13 (Garry's Mod Workshop); Puro and *Changed* by DragonSnow. The converted model is for personal use and is not redistributed here.
