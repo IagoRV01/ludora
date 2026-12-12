@@ -41,7 +41,7 @@ Se o PC desligar, o trabalho de um agente não deveria se perder. `workshop_uplo
 
 ## Menu de testes para pessoas (INS)
 
-`target/ludora-menu.exe` é um menu nativo pequeno (Rust + GPU, com elementos próprios) que a tecla **INS** abre e fecha de qualquer lugar, mesmo com o jogo em primeiro plano. Ele lista os mods instalados do jogo (no CS2: cada modelo dos seus addons locais e os `.cfg` do Ludora) para testar um por um. Também tem controles de câmera (primeira/terceira pessoa, distância, altura, ângulo, vista de frente) e de partida (bots, aquecimento, noclip, reiniciar), e um botão que abre o CS2 em modo de testes (Workshop Tools, `-insecure` e o addon do mod). Ele conversa com o jogo pelo console local do modo ferramentas e mostra o que o jogo responde. Os agentes têm o mesmo console com a ferramenta `game_console`.
+`target/ludora-menu.exe` é um menu nativo pequeno (Rust + GPU, com elementos próprios) que a tecla **INS** abre e fecha de qualquer lugar, mesmo com o jogo em primeiro plano. Ele lista os mods instalados do jogo (no CS2: cada modelo dos seus addons locais e os `.cfg` do Ludora) para testar um por um. Ao escolher um modelo você já fica com ele (nos agentes padrão de CT e T). Ele é instalado só numa instância de teste do CS2, que o menu cria e abre para você. Também tem controles de câmera (primeira/terceira pessoa, distância, altura, ângulo, vista de frente) e de partida (bots, aquecimento, noclip, reiniciar), e um botão que abre o CS2 em modo de testes (Workshop Tools, `-insecure` e o addon do mod). Ele conversa com o jogo pelo console local do modo ferramentas e mostra o que o jogo responde. Os agentes têm o mesmo console com a ferramenta `game_console`.
 
 ![Menu do Ludora](docs/examples/11_menu.png)
 

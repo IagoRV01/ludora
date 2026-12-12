@@ -58,6 +58,79 @@ struct GameState {
     sticky: Option<Vec<String>>,
     /// set to make the worker close the console cleanly and exit the process
     quit: bool,
+    /// message from a background job (compiling / installing a mod) for the notice bar
+    async_note: Option<String>,
+    /// path of the running cs2.exe (tells whether it runs from a Ludora test instance)
+    exe: Option<PathBuf>,
+}
+
+/// Default agents the local player spawns with; a worn model replaces both (CT and T).
+const AGENT_SLOTS: &[&str] = &["agents/models/ctm_sas/ctm_sas", "agents/models/tm_phoenix/tm_phoenix"];
+
+/// Root of the Ludora test instance CS2 is running from, if it is one.
+fn instance_of(st: &GameState) -> Option<PathBuf> {
+    let exe = st.exe.as_ref()?;
+    let s = exe.to_string_lossy().to_lowercase();
+    if !s.contains("ludora_instances") {
+        return None;
+    }
+    // <instance>/game/bin/win64/cs2.exe
+    exe.parent()?.parent()?.parent()?.parent().map(|p| p.to_path_buf())
+}
+
+fn newer(a: &Path, than: &Path) -> bool {
+    match (std::fs::metadata(a).and_then(|m| m.modified()), std::fs::metadata(than).and_then(|m| m.modified())) {
+        (Ok(x), Ok(y)) => x >= y,
+        _ => false,
+    }
+}
+
+/// Compile `model` (addon content .vmdl) as a replacement for each default agent and put the
+/// results as loose files into the test instance. Returns the console commands that reload them.
+fn wear_model(cs2: &Path, inst: &Path, addon: &str, model: &str) -> Result<Vec<String>, String> {
+    let content = cs2.join("content").join("csgo_addons").join(addon);
+    let src = content.join(model);
+    let src_text = std::fs::read_to_string(&src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let rc = cs2.join("game").join("bin").join("win64").join("resourcecompiler.exe");
+    let mut cmds = Vec::new();
+    for slot in AGENT_SLOTS {
+        let vmdl = content.join(format!("{slot}.vmdl"));
+        let out = cs2.join("game").join("csgo_addons").join(addon).join(format!("{slot}.vmdl_c"));
+        let stale = !out.is_file() || std::fs::read_to_string(&vmdl).map(|t| t != src_text).unwrap_or(true) || !newer(&out, &src);
+        if stale {
+            std::fs::create_dir_all(vmdl.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(&vmdl, &src_text).map_err(|e| e.to_string())?;
+            let mut c = std::process::Command::new(&rc);
+            c.arg("-i").arg(&vmdl).current_dir(rc.parent().unwrap());
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                c.creation_flags(0x08000000);
+            }
+            let o = c.output().map_err(|e| format!("resourcecompiler: {e}"))?;
+            if !out.is_file() {
+                return Err(format!("the model did not compile ({})", String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("")));
+            }
+        }
+        let dest = inst.join("game").join("csgo").join(format!("{slot}.vmdl_c"));
+        std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&dest); // never write through a hardlink
+        std::fs::copy(&out, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        cmds.push(format!("reload_model {slot}.vmdl"));
+    }
+    Ok(cmds)
+}
+
+/// Remove worn models from the instance (base agents live in the VPK, so loose files are ours).
+fn unwear(inst: &Path) -> Vec<String> {
+    let mut cmds = Vec::new();
+    for slot in AGENT_SLOTS {
+        let dest = inst.join("game").join("csgo").join(format!("{slot}.vmdl_c"));
+        if dest.is_file() && std::fs::remove_file(&dest).is_ok() {
+            cmds.push(format!("reload_model {slot}.vmdl"));
+        }
+    }
+    cmds
 }
 
 /// Same data folder as ludora.exe (both live in target/).
@@ -77,16 +150,18 @@ fn scan_process(st: &mut GameState) {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut sys = System::new();
     // the command line is not read by default; we need it for -tools / -addon
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always));
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, true, ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_exe(UpdateKind::Always));
     let p = sys.processes().values().find(|p| p.name().to_string_lossy().eq_ignore_ascii_case("cs2.exe"));
     match p {
         Some(p) => {
             let args: Vec<String> = p.cmd().iter().map(|a| a.to_string_lossy().to_string()).collect();
             st.running_pid = Some(p.pid().as_u32());
+            st.exe = p.exe().map(|e| e.to_path_buf());
             st.tools_mode = args.iter().any(|a| a.eq_ignore_ascii_case("-tools"));
             st.addon = args.iter().position(|a| a.eq_ignore_ascii_case("-addon")).and_then(|i| args.get(i + 1)).cloned();
         }
         None => {
+            st.exe = None;
             st.running_pid = None;
             st.tools_mode = false;
             st.addon = None;
@@ -116,6 +191,7 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
             g.running_pid = st.running_pid;
             g.tools_mode = st.tools_mode;
             g.addon = st.addon;
+            g.exe = st.exe;
             if g.running_pid.is_none() {
                 con = None;
                 g.connected = false;
@@ -318,8 +394,8 @@ impl App {
                 v.push(Item { label: "No hay mods instalados".into(), detail: "Pídele a tu IA que cree uno con Ludora".into(), act: Some(Act::Refresh) });
             }
             for (addon, path) in models {
-                let active = st.tools_mode && st.addon.as_deref() == Some(addon.as_str());
-                let d = if active { format!("Ponerte este modelo · {path}") } else { format!("Abre CS2 con el addon '{addon}' para probarlo") };
+                let active = st.tools_mode && st.addon.as_deref() == Some(addon.as_str()) && instance_of(&st).is_some();
+                let d = if active { format!("Ponerte este modelo · {path}") } else { "Se prueba en la instancia de pruebas de CS2 (Enter para abrirla)".to_string() };
                 v.push(item(&pretty(&path), &d, Act::Model { addon, path }));
             }
             v.push(item("Quitar mod", "Volver al agente normal (reinicia la ronda)", Act::Reset));
@@ -423,6 +499,42 @@ impl App {
         }
     }
 
+    /// Open (creating it if needed) the CS2 test instance used for wearing mod models.
+    fn open_mod_instance(&mut self, addon: Option<String>, idx: usize) {
+        let reg: Vec<serde_json::Value> = std::fs::read(data_dir().join("instances.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let existing = reg.iter().find(|r| r["appid"].as_u64() == Some(CS2_APPID as u64)).and_then(|r| r["name"].as_str().map(|s| s.to_string()));
+        if self.confirm != Some(idx) {
+            self.confirm = Some(idx);
+            return self.note(match &existing {
+                Some(n) => format!("Los modelos se prueban en la instancia de pruebas '{n}'. Pulsa Enter otra vez para abrir CS2 desde ella."),
+                None => "Los modelos se prueban en una instancia de pruebas (copia de CS2 que no ocupa espacio). Pulsa Enter otra vez para crearla y abrirla.".into(),
+            });
+        }
+        let name = match existing {
+            Some(n) => n,
+            None => {
+                let ludora = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("ludora.exe")));
+                let ok = ludora.map(|l| {
+                    let mut c = std::process::Command::new(l);
+                    c.args(["test_instance_create", "730", "name=mods"]);
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        c.creation_flags(0x08000000);
+                    }
+                    c.output().map(|o| o.status.success()).unwrap_or(false)
+                });
+                if ok != Some(true) {
+                    return self.note("No pude crear la instancia de pruebas.");
+                }
+                "mods".to_string()
+            }
+        };
+        let _ = addon;
+        self.confirm = Some(idx); // launch_instance asks again only if CS2 is running
+        self.launch_instance(CS2_APPID, &name, "Counter-Strike 2", idx);
+    }
+
     fn launch_instance(&mut self, appid: u32, name: &str, game: &str, idx: usize) {
         let st = self.shared.lock().unwrap().clone();
         let mut args = String::new();
@@ -467,16 +579,28 @@ impl App {
         match act {
             Act::Model { addon, path } => {
                 let st = self.shared.lock().unwrap().clone();
-                if st.tools_mode && st.addon.as_deref() == Some(addon.as_str()) {
-                    // `setmodel` does nothing from the tools console; the SetModel input on !player
-                    // (the local human, not bots) works. Re-applied after each round reset.
-                    let cmds = vec!["sv_cheats 1".to_string(), format!("ent_fire !player SetModel {path}")];
-                    if self.send(cmds.clone()) {
-                        self.shared.lock().unwrap().sticky = Some(cmds);
-                        self.note(format!("Modelo {} aplicado (se mantiene cada ronda). Usa «Tercera persona» para verte.", pretty(&path)));
+                // Verified in game: `setmodel` and the SetModel input leave the player with no model.
+                // What works: the mod model replaces the default agents (SAS / Phoenix) as loose files
+                // inside a Ludora TEST INSTANCE (never the real install), then `reload_model`.
+                match instance_of(&st) {
+                    Some(inst) if st.tools_mode && st.addon.as_deref() == Some(addon.as_str()) => {
+                        self.note(format!("Preparando {}… (compilando la primera vez, unos segundos)", pretty(&path)));
+                        let shared = self.shared.clone();
+                        let tx = self.tx.clone();
+                        let cs2 = st.cs2_dir.clone().unwrap_or_default();
+                        std::thread::spawn(move || {
+                            let msg = match wear_model(&cs2, &inst, &addon, &path) {
+                                Ok(cmds) => {
+                                    let _ = tx.send(cmds);
+                                    format!("Ahora eres {} (CT y T por defecto). Usa «Tercera persona» para verte.", pretty(&path))
+                                }
+                                Err(e) => format!("No pude poner el modelo: {e}"),
+                            };
+                            shared.lock().unwrap().async_note = Some(msg);
+                        });
                     }
-                } else {
-                    self.launch(Some(addon), idx);
+                    Some(_) => self.launch(Some(addon), idx),
+                    None => self.open_mod_instance(Some(addon), idx),
                 }
             }
             Act::Exec(c) => {
@@ -498,9 +622,16 @@ impl App {
             Act::Launch(a) => self.launch(a, idx),
             Act::Instance { appid, name, game } => self.launch_instance(appid, &name, &game, idx),
             Act::Reset => {
+                let st = self.shared.lock().unwrap().clone();
                 self.shared.lock().unwrap().sticky = None;
-                if self.send(vec!["mp_restartgame 1".into()]) {
-                    self.note("Mod quitado: vuelves a tu agente normal.");
+                match instance_of(&st) {
+                    Some(inst) => {
+                        let cmds = unwear(&inst);
+                        if self.send(cmds) {
+                            self.note("Mod quitado: vuelves a tu agente normal.");
+                        }
+                    }
+                    None => self.note("No hay ningún modelo puesto (los modelos solo se ponen en la instancia de pruebas)."),
                 }
             }
             Act::Refresh => {
@@ -611,6 +742,10 @@ impl App {
     }
 
     fn draw(&mut self) {
+        let pending = self.shared.lock().unwrap().async_note.take();
+        if let Some(n) = pending {
+            self.note(n);
+        }
         let st = self.shared.lock().unwrap().clone();
         if self.last_items.elapsed() > Duration::from_secs(3) {
             self.rebuild();
@@ -932,6 +1067,25 @@ fn relay(shared: Arc<Mutex<GameState>>, tx: Sender<Vec<String>>) {
 }
 
 fn main() {
+    // --wear <addon> <models/x/x.vmdl> | --unwear : the menu's model action from the command line
+    let argv: Vec<String> = std::env::args().collect();
+    if let Some(i) = argv.iter().position(|a| a == "--wear" || a == "--unwear") {
+        let mut st = GameState { cs2_dir: find_cs2(), ..Default::default() };
+        scan_process(&mut st);
+        let r = match (instance_of(&st), argv[i].as_str()) {
+            (None, _) => Err("CS2 is not running from a Ludora test instance".to_string()),
+            (Some(inst), "--unwear") => Ok(unwear(&inst)),
+            (Some(inst), _) => wear_model(st.cs2_dir.as_deref().unwrap_or(Path::new(".")), &inst, argv.get(i + 1).map(|s| s.as_str()).unwrap_or(""), argv.get(i + 2).map(|s| s.as_str()).unwrap_or("")),
+        };
+        match r {
+            Ok(cmds) => {
+                let out = vconsole::run(vconsole::DEFAULT_PORT, &cmds, 2500);
+                println!("{}", serde_json::json!({"commands": cmds, "console": out.map_err(|e| e.to_string())}));
+            }
+            Err(e) => println!("{}", serde_json::json!({"error": e})),
+        }
+        return;
+    }
     if !std::env::args().any(|a| a == "--screenshot") {
         replace_older_copies();
     }

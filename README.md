@@ -41,7 +41,7 @@ If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` st
 
 ## Test menu for people (INS)
 
-`target/ludora-menu.exe` is a small native menu (Rust + GPU, its own widgets) that the **INS** key shows and hides from anywhere, even with the game in front. It lists the mods installed for the game (CS2: every model in your local addons, plus Ludora's `.cfg` files) so you can try them one by one. It also has camera controls (first/third person, distance, height, angle, front view) and match controls (bots, warm-up, noclip, restart), and a button that opens CS2 in test mode (Workshop Tools, `-insecure`, the mod's addon). It talks to the game through CS2's local tools console and shows what the game answers. Agents get the same console with the `game_console` tool.
+`target/ludora-menu.exe` is a small native menu (Rust + GPU, its own widgets) that the **INS** key shows and hides from anywhere, even with the game in front. It lists the mods installed for the game (CS2: every model in your local addons, plus Ludora's `.cfg` files) so you can try them one by one. Choosing a model makes you wear it right away (CT and T default agents), installed only in a test instance of CS2, which the menu creates and opens for you. It also has camera controls (first/third person, distance, height, angle, front view) and match controls (bots, warm-up, noclip, restart), and a button that opens CS2 in test mode (Workshop Tools, `-insecure`, the mod's addon). It talks to the game through CS2's local tools console and shows what the game answers. Agents get the same console with the `game_console` tool.
 
 ![Ludora menu](docs/examples/11_menu.png)
 
