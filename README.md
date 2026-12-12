@@ -35,6 +35,10 @@ Online data is cached for 14 days. `engine_guide` explains a single engine.
 
 If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` stores a mod folder on the Steam Workshop through the official Steamworks API, using the Steam client already signed in on your PC. It **always uploads as private**: friends-only, unlisted and public are refused. A real person reviews the item on its Workshop page and makes it public there. `workshop_my_uploads` lists what was uploaded so the agent can update it later (`item_id`). `dry_run` checks that the account can upload for that game without creating anything.
 
+## Test instances for any game
+
+`test_instance_create` makes a **disposable copy of any installed game** for trying mods without ever touching the real install. The copy is built from hardlinks, so it takes no extra disk space and is created in seconds: a full 68.8 GB Counter-Strike 2 took 1.4 s and 1 MB. Config and text files are real copies, so the game can't rewrite the originals. Ludora's file tools break the link before writing into an instance (`files_write root=instance`), so the original file is never changed. `test_instance_launch` starts the game from the copy with its Steam App ID, `test_instance_stop` closes it, and `test_instance_delete` throws it away; the real game stays exactly as it was. The INS menu lists every instance and can open it.
+
 ## Test menu for people (INS)
 
 `target/ludora-menu.exe` is a small native menu (Rust + GPU, its own widgets) that the **INS** key shows and hides from anywhere, even with the game in front. It lists the mods installed for the game (CS2: every model in your local addons, plus Ludora's `.cfg` files) so you can try them one by one. It also has camera controls (first/third person, distance, height, angle, front view) and match controls (bots, warm-up, noclip, restart), and a button that opens CS2 in test mode (Workshop Tools, `-insecure`, the mod's addon). It talks to the game through CS2's local tools console and shows what the game answers. Agents get the same console with the `game_console` tool.
@@ -45,7 +49,7 @@ If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` st
 
 [docs/examples](docs/examples/README.md) has real captures of an AI turning Puro from *Changed* into a Counter-Strike 2 player model with a third-person camera, using Ludora step by step.
 
-## Tools (33)
+## Tools (38)
 
 | Area | Tools |
 |---|---|
@@ -55,6 +59,7 @@ If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` st
 | Play | `launch_game` (through the client, or `direct` with a captured log), `stop_game`, `set_launch_options`, `game_console` (live console in tools mode) |
 | Client | `client_action`: install, validate, store/library/workshop pages, properties, downloads, start (tray), shutdown (no uninstall) |
 | Modding | `files_list/read/search/write/delete` (sandboxed to the game's folders), `mod_backups`, `mod_restore` (undo every change) |
+| Test instances | `test_instance_create`, `test_instance_launch`, `test_instance_list`, `test_instance_stop`, `test_instance_delete` |
 | Archives | `vpk_list`, `vpk_extract`, `vpk_pack` (Source VPK v1/v2, Garry's Mod .gma) |
 | Community content | `workshop_items` (downloaded Workshop items with titles), `workshop_upload` (private), `workshop_my_uploads`, `game_logs` |
 

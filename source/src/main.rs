@@ -11,6 +11,7 @@ mod config;
 mod engine;
 mod files;
 mod http;
+mod instances;
 mod kb;
 mod mcp;
 mod online;
@@ -28,6 +29,8 @@ use serde_json::{json, Map, Value};
 const ALIASES: &[(&str, &str)] = &[
     ("recommend", "recommend_games"),
     ("guide", "mod_guide"),
+    ("instance", "test_instance_create"),
+    ("instances", "test_instance_list"),
     ("upload", "workshop_upload"),
     ("uploads", "workshop_my_uploads"),
     ("modguide", "mod_guide"),

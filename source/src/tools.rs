@@ -17,9 +17,12 @@ pub struct Tool {
 fn app_prop() -> Value {
     json!({"type": ["integer", "string"], "description": "Steam app id (e.g. 550) or game name, full or partial (e.g. \"left 4 dead 2\")"})
 }
+fn instance_prop() -> Value {
+    json!({"type": "string", "default": "test", "description": "test instance name (with root=instance)"})
+}
 fn root_prop() -> Value {
-    json!({"type": "string", "enum": ["install", "workshop", "userdata", "sourcemods", "steam", "data"], "default": "install",
-           "description": "Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs)"})
+    json!({"type": "string", "enum": ["install", "instance", "workshop", "userdata", "sourcemods", "steam", "data"], "default": "install",
+           "description": "Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, instance = a test instance of the game (see test_instance_create; name in `instance`, default test; the real install is never modified), steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs)"})
 }
 
 pub fn catalogue() -> Vec<Tool> {
@@ -48,6 +51,25 @@ pub fn catalogue() -> Vec<Tool> {
         Tool { name: "engine_guide", writes: false,
             description: "Modding guide for an engine by name (RAGE, Source, Source 2, Unity, Unreal Engine 4, Creation Engine, REDengine, RE Engine, Frostbite, Godot, GameMaker, Ren'Py, ...). Without engine: lists the known engines.",
             schema: json!({"type": "object", "properties": {"engine": {"type": "string"}}}) },
+        Tool { name: "test_instance_create", writes: true,
+            description: "Make a TEST INSTANCE of any installed game: a disposable mirror of its install folder built from hardlinks (no extra disk space, seconds to create) where mods can be installed and tested without ever touching the real install. Config/text files are real copies so the game can't rewrite the originals. Then install mods with files_write root=instance and start it with test_instance_launch.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(),
+                "name": {"type": "string", "default": "test"},
+                "allow_copy": {"type": "boolean", "default": false, "description": "copy files when hardlinks are impossible (different drive); can use a lot of disk"}}}) },
+        Tool { name: "test_instance_launch", writes: false,
+            description: "Start a game from one of its test instances (direct launch of the game's executable, SteamAppId set, stdout/stderr captured to a log). Add the game's own test flags in args (e.g. CS2: -tools -insecure -addon <name>).",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "name": {"type": "string", "default": "test"},
+                "args": {"type": ["array", "string"], "items": {"type": "string"}}, "config_index": {"type": "string"},
+                "wait_seconds": {"type": "integer", "default": 0}, "dry_run": {"type": "boolean", "default": false}}}) },
+        Tool { name: "test_instance_list", writes: false,
+            description: "Test instances Ludora has made (game, name, folder, running).",
+            schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
+        Tool { name: "test_instance_stop", writes: false,
+            description: "Close every process running from a test instance.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "name": {"type": "string", "default": "test"}}}) },
+        Tool { name: "test_instance_delete", writes: true,
+            description: "Delete a test instance (removes only its links and copies; the real install is not affected).",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "name": {"type": "string", "default": "test"}}}) },
         Tool { name: "game_status", writes: false,
             description: "Quick state of one game: installed, update/download progress, running processes (pid, memory).",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
@@ -101,14 +123,14 @@ pub fn catalogue() -> Vec<Tool> {
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "tail_lines": {"type": "integer", "default": 80}}}) },
         Tool { name: "files_list", writes: false,
             description: "List files inside a game's folders (sandboxed: paths cannot leave the chosen root).",
-            schema: json!({"type": "object", "properties": {"app": app_prop(), "root": root_prop(),
+            schema: json!({"type": "object", "properties": {"app": app_prop(), "root": root_prop(), "instance": instance_prop(),
                 "path": {"type": "string", "default": "", "description": "folder relative to root"},
                 "depth": {"type": "integer", "default": 1, "description": "recursion depth (1 = this folder only)"},
                 "pattern": {"type": "string", "description": "glob (*.cfg, maps/*.bsp) or substring filter"},
                 "limit": {"type": "integer", "default": 300}}}) },
         Tool { name: "files_read", writes: false,
             description: "Read a file in a game's folders. Text comes back with line numbers (use start_line/max_lines or tail_lines); binary as a hex preview or base64.",
-            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(),
+            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(), "instance": instance_prop(),
                 "path": {"type": "string"},
                 "encoding": {"type": "string", "enum": ["auto", "text", "hex", "base64"], "default": "auto"},
                 "start_line": {"type": "integer", "default": 1},
@@ -117,7 +139,7 @@ pub fn catalogue() -> Vec<Tool> {
                 "max_bytes": {"type": "integer", "default": 200000}}}) },
         Tool { name: "files_search", writes: false,
             description: "Regex search through the text files of a game's folders (configs, scripts, gameinfo, localisation). Binary and >16 MB files are skipped.",
-            schema: json!({"type": "object", "required": ["regex"], "properties": {"app": app_prop(), "root": root_prop(),
+            schema: json!({"type": "object", "required": ["regex"], "properties": {"app": app_prop(), "root": root_prop(), "instance": instance_prop(),
                 "path": {"type": "string", "default": ""},
                 "regex": {"type": "string"},
                 "file_glob": {"type": "string", "description": "only files matching, e.g. *.txt or *.nut"},
@@ -125,7 +147,7 @@ pub fn catalogue() -> Vec<Tool> {
                 "max_results": {"type": "integer", "default": 100}}}) },
         Tool { name: "files_write", writes: true,
             description: "Create or overwrite a file in a game's folders (installing a mod, editing a config). The original is backed up automatically the first time a file is touched, so mod_restore can undo everything. Give content (text), content_base64 (binary) or source_path (copy a file from anywhere on disk, e.g. a built mod).",
-            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(),
+            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(), "instance": instance_prop(),
                 "path": {"type": "string"},
                 "content": {"type": "string"},
                 "content_base64": {"type": "string"},
@@ -133,7 +155,7 @@ pub fn catalogue() -> Vec<Tool> {
                 "append": {"type": "boolean", "default": false}}}) },
         Tool { name: "files_delete", writes: true,
             description: "Delete one file from a game's folders (backed up first, restorable with mod_restore).",
-            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(), "path": {"type": "string"}}}) },
+            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(), "instance": instance_prop(), "path": {"type": "string"}}}) },
         Tool { name: "mod_backups", writes: false,
             description: "List every file ludora has changed, created or deleted for a game, with the backup of the original.",
             schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
@@ -160,7 +182,8 @@ pub fn catalogue() -> Vec<Tool> {
             description: "Pack a folder into a single-file VPK v1 (Left 4 Dead 1/2, Portal 2, Garry's Mod, Alien Swarm addon format). With app and a relative output, the VPK is installed into the game folder with backup tracking (e.g. output=left4dead2/addons/mymod.vpk).",
             schema: json!({"type": "object", "required": ["source_dir", "output"], "properties": {"app": app_prop(),
                 "source_dir": {"type": "string", "description": "absolute folder, or relative to ludora's data folder"},
-                "output": {"type": "string", "description": "absolute .vpk path, or relative to the game's install folder when app is given"}}}) },
+                "output": {"type": "string", "description": "absolute .vpk path, or relative to the game's install folder when app is given"},
+                "instance": {"type": "string", "description": "install into this test instance instead of the real game"}}}) },
         Tool { name: "store_search", writes: false,
             description: "Find games in the store by name and/or tags (genres like \"Zombies\", \"Co-op\", \"Moddable\", \"Level Editor\"), sorted and price-filtered. Games only.",
             schema: json!({"type": "object", "properties": {
@@ -218,6 +241,13 @@ fn list_arg(a: &Value, k: &str) -> Vec<String> {
         _ => vec![],
     }
 }
+/// File root: "install" by default; "instance" becomes "instance:<name>" (default name "test").
+fn root_of(a: &Value) -> String {
+    match s(a, "root").unwrap_or("install") {
+        "instance" => format!("instance:{}", s(a, "instance").unwrap_or("test")),
+        r => r.to_string(),
+    }
+}
 fn app(root: &Path, a: &Value) -> Res<u32> {
     let v = a.get("app").or_else(|| a.get("appid")).ok_or("missing 'app' (app id or game name)")?;
     actions::resolve_app(root, v)
@@ -258,6 +288,18 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
         "list_library" => actions::list_library(s(a, "filter"), s(a, "sort").unwrap_or("name"), n(a, "limit", 200) as usize),
         "game_info" => actions::game_info(&root, app(&root, a)?),
         "game_status" => actions::game_status(&root, app(&root, a)?),
+        "test_instance_create" => crate::instances::create(&root, app(&root, a)?, s(a, "name").unwrap_or("test"), b(a, "allow_copy", false)),
+        "test_instance_launch" => {
+            let args: Vec<String> = match a.get("args") {
+                Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+                Some(Value::String(s)) => s.split_whitespace().map(|x| x.to_string()).collect(),
+                _ => vec![],
+            };
+            crate::instances::launch(&root, app(&root, a)?, s(a, "name").unwrap_or("test"), args, s(a, "config_index").map(|x| x.to_string()), n(a, "wait_seconds", 0).min(120), b(a, "dry_run", false))
+        }
+        "test_instance_list" => Ok(crate::instances::list(opt_app(&root, a)?)),
+        "test_instance_stop" => crate::instances::stop(app(&root, a)?, s(a, "name").unwrap_or("test")),
+        "test_instance_delete" => crate::instances::delete(app(&root, a)?, s(a, "name").unwrap_or("test")),
         "mod_guide" => {
             let v = a.get("app").or_else(|| a.get("appid")).ok_or("missing 'app' (app id or game name)")?;
             let (id, hint) = match actions::resolve_app(&root, v) {
@@ -286,6 +328,7 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
                 config_index: a.get("config_index").map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())),
                 wait_seconds: n(a, "wait_seconds", 0).min(120),
                 dry_run: b(a, "dry_run", false),
+                base: None,
             })
         }
         "stop_game" => actions::stop_game(&root, app(&root, a)?),
@@ -318,28 +361,28 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
         }
         "game_logs" => game_logs(&root, app(&root, a)?, n(a, "tail_lines", 80) as usize),
         "files_list" => {
-            let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;
+            let base = files::root_dir(opt_app(&root, a)?, &root_of(a))?;
             files::list(&base, s(a, "path").unwrap_or(""), n(a, "depth", 1) as usize, s(a, "pattern"), n(a, "limit", 300) as usize)
         }
         "files_read" => {
-            let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;
+            let base = files::root_dir(opt_app(&root, a)?, &root_of(a))?;
             files::read(&base, s(a, "path").ok_or("missing 'path'")?, s(a, "encoding").unwrap_or("auto"), n(a, "start_line", 1) as usize,
                 n(a, "max_lines", 400) as usize, a.get("tail_lines").and_then(|v| v.as_u64()).map(|v| v as usize), n(a, "max_bytes", 200_000) as usize)
         }
         "files_search" => {
-            let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;
+            let base = files::root_dir(opt_app(&root, a)?, &root_of(a))?;
             files::search(&base, s(a, "path").unwrap_or(""), s(a, "regex").ok_or("missing 'regex'")?, s(a, "file_glob"), n(a, "max_results", 100) as usize, b(a, "ignore_case", true))
         }
         "files_write" => files::write(files::WriteReq {
             appid: opt_app(&root, a)?,
-            root: s(a, "root").unwrap_or("install"),
+            root: &root_of(a),
             path: s(a, "path").ok_or("missing 'path'")?,
             content: s(a, "content"),
             content_base64: s(a, "content_base64"),
             source_path: s(a, "source_path"),
             append: b(a, "append", false),
         }),
-        "files_delete" => files::delete(opt_app(&root, a)?, s(a, "root").unwrap_or("install"), s(a, "path").ok_or("missing 'path'")?),
+        "files_delete" => files::delete(opt_app(&root, a)?, &root_of(a), s(a, "path").ok_or("missing 'path'")?),
         "mod_backups" => Ok(files::backups(opt_app(&root, a)?)),
         "mod_restore" => files::restore(opt_app(&root, a)?, s(a, "path")),
         "vpk_list" => {
@@ -461,7 +504,8 @@ fn vpk_pack(root: &Path, a: &Value) -> Res<Value> {
     // build in the data folder, then install with backup tracking
     let tmp = files::data_dir().join("packs").join(format!("{}-{}.vpk", appid.unwrap(), steam::now_unix()));
     let mut info = vpk::pack(&srcp, &tmp)?;
-    let w = files::write(files::WriteReq { appid, root: "install", path: out, content: None, content_base64: None, source_path: Some(&tmp.to_string_lossy()), append: false })?;
+    let pack_root = if a.get("instance").is_some() { format!("instance:{}", s(a, "instance").unwrap_or("test")) } else { "install".to_string() };
+    let w = files::write(files::WriteReq { appid, root: &pack_root, path: out, content: None, content_base64: None, source_path: Some(&tmp.to_string_lossy()), append: false })?;
     info["installed"] = w;
     Ok(info)
 }

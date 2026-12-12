@@ -367,9 +367,9 @@ pub fn game_processes(install: &Path) -> Vec<Value> {
     out
 }
 
-pub fn stop_game(root: &Path, appid: u32) -> Res<Value> {
-    let inst = installed(root, appid).ok_or(format!("app {appid} is not installed"))?;
-    let base = inst.install_path().to_string_lossy().to_lowercase();
+/// Terminate every process whose executable lives under `dir`.
+pub fn kill_under(dir: &Path) -> Vec<Value> {
+    let base = dir.to_string_lossy().to_lowercase();
     let mut sys = System::new();
     sys.refresh_processes(ProcessesToUpdate::All, true);
     let mut killed = Vec::new();
@@ -380,6 +380,12 @@ pub fn stop_game(root: &Path, appid: u32) -> Res<Value> {
             }
         }
     }
+    killed
+}
+
+pub fn stop_game(root: &Path, appid: u32) -> Res<Value> {
+    let inst = installed(root, appid).ok_or(format!("app {appid} is not installed"))?;
+    let killed = kill_under(&inst.install_path());
     Ok(json!({"appid": appid, "killed": killed, "note": if killed.is_empty() { "no running process found inside the install folder" } else { "processes terminated" }}))
 }
 
@@ -392,6 +398,13 @@ pub struct LaunchReq {
     pub config_index: Option<String>,
     pub wait_seconds: u64,
     pub dry_run: bool,
+    /// run from this folder instead of the real install (test instances); forces direct mode
+    pub base: Option<PathBuf>,
+}
+
+/// Direct launch of the game's own executable from another folder (a test instance).
+pub fn launch_in(root: &Path, appid: u32, dir: &Path, args: Vec<String>, config_index: Option<String>, wait_seconds: u64, dry_run: bool) -> Res<Value> {
+    launch(root, LaunchReq { appid, args, mode: "direct".into(), config_index, wait_seconds, dry_run, base: Some(dir.to_path_buf()) })
 }
 
 pub fn launch(root: &Path, req: LaunchReq) -> Res<Value> {
@@ -401,12 +414,13 @@ pub fn launch(root: &Path, req: LaunchReq) -> Res<Value> {
     let Some(inst) = inst else {
         return Err(format!("{} ({}) is not installed. Use client_action with action=install first.", name.unwrap_or_default(), req.appid));
     };
-    let install = inst.install_path();
+    let install = req.base.clone().unwrap_or_else(|| inst.install_path());
+    let mode = if req.base.is_some() { "direct".to_string() } else { req.mode.clone() };
     let mut cmd_desc: Vec<String>;
     let mut log_file: Option<PathBuf> = None;
     let child_pid: Option<u32>;
 
-    match req.mode.as_str() {
+    match mode.as_str() {
         "direct" => {
             let cfgs: Vec<Value> = launch_configs(info.as_ref()).into_iter().filter(os_ok).collect();
             let cfg = match &req.config_index {
@@ -479,7 +493,8 @@ pub fn launch(root: &Path, req: LaunchReq) -> Res<Value> {
         "launched": true,
         "appid": req.appid,
         "name": name,
-        "mode": req.mode,
+        "mode": mode,
+        "instance_folder": req.base,
         "command": cmd_desc,
         "pid": child_pid,
         "log_file": log_file,

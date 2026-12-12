@@ -57,6 +57,10 @@ Capturas reales de una sesión, con los datos personales censurados. Tarea que s
 
 ![11_menu.png](11_menu.png)
 
+### ludora-menu: las instancias de pruebas (de cualquier juego) se abren desde el menú de INS
+
+![12_menu_instances.png](12_menu_instances.png)
+
 ---
 
 Créditos del modelo: playermodel de Puro de DamKung13 (Workshop de Garry's Mod); Puro y *Changed* son de DragonSnow. El modelo convertido es para uso personal y no se redistribuye aquí.

@@ -57,6 +57,10 @@ Real captures from one session (personal data redacted). Task given to the AI: *
 
 ![11_menu.png](11_menu.png)
 
+### ludora-menu: test instances (any game) can be opened from the INS menu
+
+![12_menu_instances.png](12_menu_instances.png)
+
 ---
 
 Model credits: Puro playermodel by DamKung13 (Garry's Mod Workshop); Puro and *Changed* by DragonSnow. The converted model is for personal use and is not redistributed here.

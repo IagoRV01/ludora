@@ -121,6 +121,7 @@ pub fn root_dir(appid: Option<u32>, root: &str) -> Res<PathBuf> {
     match root {
         "data" => Ok(data_dir()),
         "steam" => Ok(sroot),
+        r if r.starts_with("instance:") => crate::instances::path(appid.ok_or("app is required for an instance root")?, &r["instance:".len()..]),
         "sourcemods" => Ok(sroot.join("steamapps").join("sourcemods")),
         "install" | "" | "workshop" | "userdata" | "cloud" => {
             let appid = appid.ok_or("app is required for this root")?;
@@ -356,7 +357,22 @@ pub fn write(req: WriteReq) -> Res<Value> {
     } else {
         return Err("give one of content, content_base64 or source_path".into());
     };
-    let backup = remember_original(req.appid, req.root, &base, &target)?;
+    let in_instance = req.root.starts_with("instance:");
+    let backup = if in_instance {
+        // copy-on-write: never write through a hardlink into the real install
+        if target.is_file() {
+            if req.append {
+                let old = std::fs::read(&target).map_err(|e| e.to_string())?;
+                std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+                std::fs::write(&target, old).map_err(|e| e.to_string())?;
+            } else {
+                std::fs::remove_file(&target).map_err(|e| e.to_string())?;
+            }
+        }
+        "test instance: original install untouched (hardlink broken before writing)"
+    } else {
+        remember_original(req.appid, req.root, &base, &target)?
+    };
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -380,7 +396,7 @@ pub fn delete(appid: Option<u32>, root: &str, path: &str) -> Res<Value> {
     if !target.is_file() {
         return Err(format!("{} is not a file (only single files can be deleted)", target.display()));
     }
-    let backup = remember_original(appid, root, &base, &target)?;
+    let backup = if root.starts_with("instance:") { "test instance: only the instance's link was removed" } else { remember_original(appid, root, &base, &target)? };
     std::fs::remove_file(&target).map_err(|e| e.to_string())?;
     Ok(json!({"deleted": target, "backup": backup}))
 }

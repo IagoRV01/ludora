@@ -50,6 +50,55 @@ Modding guide for an engine by name (RAGE, Source, Source 2, Unity, Unreal Engin
 |---|---|---|---|
 | engine | string |  |  |
 
+## `test_instance_create`  *(writes)*
+
+Make a TEST INSTANCE of any installed game: a disposable mirror of its install folder built from hardlinks (no extra disk space, seconds to create) where mods can be installed and tested without ever touching the real install. Config/text files are real copies so the game can't rewrite the originals. Then install mods with files_write root=instance and start it with test_instance_launch.
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| name | string | test |  |
+| allow_copy | boolean | False | copy files when hardlinks are impossible (different drive); can use a lot of disk |
+
+## `test_instance_launch`
+
+Start a game from one of its test instances (direct launch of the game's executable, SteamAppId set, stdout/stderr captured to a log). Add the game's own test flags in args (e.g. CS2: -tools -insecure -addon <name>).
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| name | string | test |  |
+| args | array/string |  |  |
+| config_index | string |  |  |
+| wait_seconds | integer | 0 |  |
+| dry_run | boolean | False |  |
+
+## `test_instance_list`
+
+Test instances Ludora has made (game, name, folder, running).
+
+| arg | type | default | description |
+|---|---|---|---|
+| app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+
+## `test_instance_stop`
+
+Close every process running from a test instance.
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| name | string | test |  |
+
+## `test_instance_delete`  *(writes)*
+
+Delete a test instance (removes only its links and copies; the real install is not affected).
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| name | string | test |  |
+
 ## `game_status`
 
 Quick state of one game: installed, update/download progress, running processes (pid, memory).
@@ -151,7 +200,8 @@ List files inside a game's folders (sandboxed: paths cannot leave the chosen roo
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, instance, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, instance = a test instance of the game (see test_instance_create; name in `instance`, default test; the real install is never modified), steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| instance | string | test | test instance name (with root=instance) |
 | path | string |  | folder relative to root |
 | depth | integer | 1 | recursion depth (1 = this folder only) |
 | pattern | string |  | glob (*.cfg, maps/*.bsp) or substring filter |
@@ -164,7 +214,8 @@ Read a file in a game's folders. Text comes back with line numbers (use start_li
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, instance, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, instance = a test instance of the game (see test_instance_create; name in `instance`, default test; the real install is never modified), steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| instance | string | test | test instance name (with root=instance) |
 | path **required** | string |  |  |
 | encoding | string (auto, text, hex, base64) | auto |  |
 | start_line | integer | 1 |  |
@@ -179,7 +230,8 @@ Regex search through the text files of a game's folders (configs, scripts, gamei
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, instance, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, instance = a test instance of the game (see test_instance_create; name in `instance`, default test; the real install is never modified), steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| instance | string | test | test instance name (with root=instance) |
 | path | string |  |  |
 | regex **required** | string |  |  |
 | file_glob | string |  | only files matching, e.g. *.txt or *.nut |
@@ -193,7 +245,8 @@ Create or overwrite a file in a game's folders (installing a mod, editing a conf
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, instance, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, instance = a test instance of the game (see test_instance_create; name in `instance`, default test; the real install is never modified), steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| instance | string | test | test instance name (with root=instance) |
 | path **required** | string |  |  |
 | content | string |  |  |
 | content_base64 | string |  |  |
@@ -207,7 +260,8 @@ Delete one file from a game's folders (backed up first, restorable with mod_rest
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, instance, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, instance = a test instance of the game (see test_instance_create; name in `instance`, default test; the real install is never modified), steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
+| instance | string | test | test instance name (with root=instance) |
 | path **required** | string |  |  |
 
 ## `mod_backups`
@@ -261,6 +315,7 @@ Pack a folder into a single-file VPK v1 (Left 4 Dead 1/2, Portal 2, Garry's Mod,
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
 | source_dir **required** | string |  | absolute folder, or relative to ludora's data folder |
 | output **required** | string |  | absolute .vpk path, or relative to the game's install folder when app is given |
+| instance | string |  | install into this test instance instead of the real game |
 
 ## `store_search`
 

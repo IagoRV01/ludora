@@ -35,6 +35,10 @@ Los datos de internet se guardan en caché 14 días. `engine_guide` explica un m
 
 Si se apaga el PC, el trabajo de un agente no debería perderse. `workshop_upload` guarda la carpeta de un mod en la Workshop de Steam con la API oficial de Steamworks, usando el cliente de Steam que ya tienes iniciado en tu PC. **Siempre lo sube en privado**: rechaza las opciones de solo amigos, oculto y público. Una persona real revisa el objeto en su página de la Workshop y lo hace público desde ahí. `workshop_my_uploads` lista lo que se ha subido para que el agente pueda actualizarlo después (`item_id`). `dry_run` comprueba que la cuenta puede subir contenido para ese juego, sin crear nada.
 
+## Instancias de pruebas para cualquier juego
+
+`test_instance_create` crea una **copia desechable de cualquier juego instalado** para probar mods sin tocar nunca la instalación real. La copia está hecha con *hardlinks*, así que no ocupa espacio extra y se crea en segundos: un Counter-Strike 2 completo de 68,8 GB tardó 1,4 s y ocupó 1 MB. Los archivos de configuración y de texto son copias reales, para que el juego no pueda reescribir los originales. Las herramientas de archivos de Ludora rompen el enlace antes de escribir en una instancia (`files_write root=instance`), así que el archivo original nunca cambia. `test_instance_launch` abre el juego desde la copia con su App ID de Steam, `test_instance_stop` lo cierra y `test_instance_delete` la borra; el juego real queda exactamente como estaba. El menú de INS lista todas las instancias y puede abrirlas.
+
 ## Menú de pruebas para personas (INS)
 
 `target/ludora-menu.exe` es un menú nativo pequeño (Rust + GPU, con sus propios elementos) que se abre y se cierra con la tecla **INS** desde cualquier sitio, también con el juego en primer plano. Lista los mods instalados del juego (en CS2: cada modelo de tus addons locales y los `.cfg` de Ludora) para probarlos uno a uno. También tiene controles de cámara (primera/tercera persona, distancia, altura, ángulo, vista de frente) y de partida (bots, calentamiento, noclip, reiniciar), y un botón que abre CS2 en modo pruebas (Workshop Tools, `-insecure` y el addon del mod). Habla con el juego por la consola local del modo herramientas y muestra lo que responde. Los agentes tienen la misma consola con la herramienta `game_console`.
@@ -45,7 +49,7 @@ Si se apaga el PC, el trabajo de un agente no debería perderse. `workshop_uploa
 
 En [docs/examples](docs/examples/README.es.md) hay capturas reales de una IA convirtiendo a Puro de *Changed* en un modelo de jugador de Counter-Strike 2, con cámara en tercera persona, usando Ludora paso a paso.
 
-## Herramientas (33)
+## Herramientas (38)
 
 | Área | Herramientas |
 |---|---|
@@ -55,6 +59,7 @@ En [docs/examples](docs/examples/README.es.md) hay capturas reales de una IA con
 | Jugar | `launch_game` (a través del cliente, o `direct` guardando un log), `stop_game`, `set_launch_options`, `game_console` (consola en directo en modo herramientas) |
 | Cliente | `client_action`: instalar, verificar, páginas de tienda/biblioteca/Workshop, propiedades, descargas, iniciar (en la bandeja), cerrar (sin desinstalar) |
 | Mods | `files_list/read/search/write/delete` (limitados a las carpetas del juego), `mod_backups`, `mod_restore` (deshace cada cambio) |
+| Instancias de pruebas | `test_instance_create`, `test_instance_launch`, `test_instance_list`, `test_instance_stop`, `test_instance_delete` |
 | Archivos | `vpk_list`, `vpk_extract`, `vpk_pack` (VPK v1/v2 de Source, .gma de Garry's Mod) |
 | Contenido de la comunidad | `workshop_items` (objetos del Workshop descargados, con título), `workshop_upload` (privado), `workshop_my_uploads`, `game_logs` |
 

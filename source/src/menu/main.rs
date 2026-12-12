@@ -26,6 +26,7 @@ use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId, WindowLevel};
 
 const CS2_APPID: u32 = 730;
+const RELAY_PORT: u16 = 29010;
 const W: f32 = 520.0;
 const H: f32 = 740.0;
 
@@ -51,8 +52,20 @@ struct GameState {
     addon: Option<String>,
     connected: bool,
     lines: VecDeque<String>,
+    /// total console lines ever received (index of lines.back() + 1)
+    total: u64,
     /// commands re-sent after every round reset (CS2 resets the player model on respawn)
     sticky: Option<Vec<String>>,
+    /// set to make the worker close the console cleanly and exit the process
+    quit: bool,
+}
+
+/// Same data folder as ludora.exe (both live in target/).
+fn data_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("LUDORA_HOME") {
+        return PathBuf::from(p);
+    }
+    std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("ludora-data"))).unwrap_or_else(|| PathBuf::from("ludora-data"))
 }
 
 fn find_cs2() -> Option<PathBuf> {
@@ -89,6 +102,13 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
         shared.lock().unwrap().cs2_dir = find_cs2();
     }
     loop {
+        if shared.lock().unwrap().quit {
+            if let Some(c) = con.as_mut() {
+                c.close();
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            std::process::exit(0);
+        }
         if last_scan.elapsed() > Duration::from_millis(1500) {
             let mut st = shared.lock().unwrap().clone();
             scan_process(&mut st);
@@ -109,6 +129,7 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
                     g.connected = true;
                     for l in backlog.into_iter().rev().take(20).rev() {
                         g.lines.push_back(l);
+                        g.total += 1;
                     }
                     con = Some(c);
                     let _ = proxy.send_event(UserEvent::Changed);
@@ -141,8 +162,9 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
                 let mut g = shared.lock().unwrap();
                 for l in lines {
                     g.lines.push_back(l);
+                    g.total += 1;
                 }
-                while g.lines.len() > 200 {
+                while g.lines.len() > 400 {
                     g.lines.pop_front();
                 }
                 drop(g);
@@ -201,6 +223,7 @@ enum Act {
     Yaw,
     Front,
     Launch(Option<String>),
+    Instance { appid: u32, name: String, game: String },
     Reset,
     Refresh,
     Hide,
@@ -320,6 +343,16 @@ impl App {
         v.push(item("Añadir bot T", "bot_add_t", Act::Cmds(vec!["bot_add_t".into()])));
         v.push(item("Volar (noclip)", "Atravesar paredes, otra vez para salir", Act::Cmds(vec!["sv_cheats 1".into(), "noclip".into()])));
         v.push(item("Reiniciar partida", "mp_restartgame 1", Act::Cmds(vec!["mp_restartgame 1".into()])));
+        // test instances (any game) made by Ludora: launch them from here
+        let reg: Vec<serde_json::Value> = std::fs::read(data_dir().join("instances.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if !reg.is_empty() {
+            v.push(header("INSTANCIAS DE PRUEBA"));
+            for r in reg {
+                let (Some(appid), Some(name)) = (r["appid"].as_u64(), r["name"].as_str()) else { continue };
+                let game = r["game"].as_str().unwrap_or("juego").to_string();
+                v.push(item(&format!("{game} · {name}"), "Abrir esta copia de pruebas (el juego original no se toca)", Act::Instance { appid: appid as u32, name: name.into(), game }));
+            }
+        }
         v.push(header("LUDORA"));
         let default_addon = st.addon.clone().or_else(|| st.cs2_dir.as_ref().and_then(|c| discover(c).0.first().map(|m| m.0.clone())));
         v.push(item("Abrir CS2 en modo pruebas", "Workshop Tools, sin VAC (-insecure), de_dust2", Act::Launch(default_addon)));
@@ -390,6 +423,42 @@ impl App {
         }
     }
 
+    fn launch_instance(&mut self, appid: u32, name: &str, game: &str, idx: usize) {
+        let st = self.shared.lock().unwrap().clone();
+        let mut args = String::new();
+        if appid == CS2_APPID {
+            if let Some(pid) = st.running_pid {
+                if self.confirm != Some(idx) {
+                    self.confirm = Some(idx);
+                    return self.note("CS2 ya está abierto. Pulsa Enter otra vez para cerrarlo y abrir la instancia.");
+                }
+                let mut sys = sysinfo::System::new();
+                sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+                if let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) {
+                    p.kill();
+                }
+                std::thread::sleep(Duration::from_secs(3));
+            }
+            let addon = st.cs2_dir.as_ref().and_then(|c| discover(c).0.first().map(|m| m.0.clone()));
+            args = format!("-tools -insecure -condebug{} +map de_dust2", addon.map(|a| format!(" -addon {a}")).unwrap_or_default());
+        }
+        self.confirm = None;
+        let ludora = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("ludora.exe")));
+        let Some(ludora) = ludora else { return };
+        let mut c = std::process::Command::new(ludora);
+        c.args(["test_instance_launch", &appid.to_string(), &format!("name={name}"), &format!("args={args}")]);
+        c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            c.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        match c.spawn() {
+            Ok(_) => self.note(format!("Abriendo {game} desde la instancia '{name}'…")),
+            Err(e) => self.note(format!("No pude abrir la instancia: {e}")),
+        }
+    }
+
     fn activate(&mut self, idx: usize) {
         let Some(act) = self.items.get(idx).and_then(|i| i.act.clone()) else { return };
         if !matches!(act, Act::Launch(_) | Act::Model { .. }) {
@@ -427,6 +496,7 @@ impl App {
                 self.send(vec!["sv_cheats 1".into(), "thirdperson".into(), "cam_idealyaw 180".into()]);
             }
             Act::Launch(a) => self.launch(a, idx),
+            Act::Instance { appid, name, game } => self.launch_instance(appid, &name, &game, idx),
             Act::Reset => {
                 self.shared.lock().unwrap().sticky = None;
                 if self.send(vec!["mp_restartgame 1".into()]) {
@@ -438,7 +508,9 @@ impl App {
                 self.note("Lista actualizada.");
             }
             Act::Hide => self.set_visible(false),
-            Act::Quit => std::process::exit(0),
+            Act::Quit => {
+                self.shared.lock().unwrap().quit = true;
+            }
         }
     }
 
@@ -471,6 +543,14 @@ impl App {
     }
 
     fn set_visible(&mut self, v: bool) {
+        if !v && self.visible && self.shared.lock().unwrap().connected {
+            // CS2 opens its pause menu when it loses focus; close it once the game has focus again
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(350));
+                let _ = tx.send(vec!["gameui_hide".into()]);
+            });
+        }
         self.visible = v;
         if let Some(g) = &self.gfx {
             g.window.set_visible(v);
@@ -541,24 +621,6 @@ impl App {
         let rows: Vec<f32> = (0..items.len()).map(|i| self.row_y(i)).collect();
         let Some(g) = self.gfx.as_mut() else { return };
 
-        // header
-        g.rect(0.0, 0.0, W, 64.0, 0.0, PANEL);
-        g.text(20.0, 12.0, "Ludora", 24.0, TXT);
-        g.text(20.0, 41.0, "Counter-Strike 2 · menú de mods", 13.0, DIM);
-        let (pill, col) = if st.connected {
-            (format!("Conectado{}", st.addon.as_ref().map(|a| format!(" · {a}")).unwrap_or_default()), OK)
-        } else if st.running_pid.is_some() && st.tools_mode {
-            ("Conectando…".to_string(), WARN)
-        } else if st.running_pid.is_some() {
-            ("CS2 en modo normal".to_string(), WARN)
-        } else {
-            ("CS2 cerrado".to_string(), OFF)
-        };
-        let pw = g.measure(&pill, 13.0) + 30.0;
-        g.rect(W - pw - 16.0, 20.0, pw, 26.0, 13.0, [col[0] * 0.25, col[1] * 0.25, col[2] * 0.25, 1.0]);
-        g.rect(W - pw - 4.0, 29.0, 8.0, 8.0, 4.0, col);
-        g.text(W - pw + 10.0, 24.0, &pill, 13.0, col);
-
         // list
         for (i, it) in items.iter().enumerate() {
             let y = rows[i];
@@ -591,6 +653,24 @@ impl App {
         // fade edges of the list
         g.rect(0.0, 64.0, W, Self::LIST_TOP - 64.0, 0.0, BG);
         g.rect(0.0, Self::LIST_BOTTOM, W, H - Self::LIST_BOTTOM, 0.0, BG);
+        // header (after the list so scrolled rows never cover it)
+        g.rect(0.0, 0.0, W, 64.0, 0.0, PANEL);
+        g.text(20.0, 12.0, "Ludora", 24.0, TXT);
+        g.text(20.0, 41.0, "Counter-Strike 2 · menú de mods", 13.0, DIM);
+        let (pill, col) = if st.connected {
+            (format!("Conectado{}", st.addon.as_ref().map(|a| format!(" · {a}")).unwrap_or_default()), OK)
+        } else if st.running_pid.is_some() && st.tools_mode {
+            ("Conectando…".to_string(), WARN)
+        } else if st.running_pid.is_some() {
+            ("CS2 en modo normal".to_string(), WARN)
+        } else {
+            ("CS2 cerrado".to_string(), OFF)
+        };
+        let pw = g.measure(&pill, 13.0) + 30.0;
+        g.rect(W - pw - 16.0, 20.0, pw, 26.0, 13.0, [col[0] * 0.25, col[1] * 0.25, col[2] * 0.25, 1.0]);
+        g.rect(W - pw - 4.0, 29.0, 8.0, 8.0, 4.0, col);
+        g.text(W - pw + 10.0, 24.0, &pill, 13.0, col);
+
 
         // notice + console
         let mut y = Self::LIST_BOTTOM + 8.0;
@@ -646,12 +726,21 @@ impl ApplicationHandler<UserEvent> for App {
             .with_decorations(false)
             .with_resizable(false)
             .with_window_level(WindowLevel::AlwaysOnTop)
-            .with_visible(self.capture.is_none());
+            .with_visible(self.visible && self.capture.is_none());
         let window = Arc::new(el.create_window(attrs).expect("window"));
         self.gfx = Some(gfx::Gfx::new(window.clone(), (W, H)));
         self.rebuild();
         self.note("Ludora menu listo: INS lo abre y lo cierra, también dentro del juego.");
-        window.request_redraw();
+        // --select <text>: preselect an item (used for documentation captures)
+        if let Some(q) = std::env::args().skip_while(|a| a != "--select").nth(1) {
+            if let Some(i) = self.items.iter().position(|it| it.act.is_some() && it.label.to_lowercase().contains(&q.to_lowercase())) {
+                self.sel = i;
+                self.ensure_visible();
+            }
+        }
+        if self.visible {
+            window.request_redraw();
+        }
     }
 
     fn user_event(&mut self, _el: &ActiveEventLoop, ev: UserEvent) {
@@ -771,7 +860,81 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
+/// Only one menu may own the INS hotkey and the game's single console connection:
+/// a newly started menu replaces older copies.
+fn replace_older_copies() {
+    use std::io::Write;
+    use sysinfo::{ProcessesToUpdate, System};
+    // 1. ask the running menu to close its console connection cleanly and exit
+    if let Ok(mut s) = std::net::TcpStream::connect_timeout(&([127, 0, 0, 1], RELAY_PORT).into(), Duration::from_millis(300)) {
+        let _ = writeln!(s, "{}", serde_json::json!({"quit": true}));
+        std::thread::sleep(Duration::from_millis(1200));
+    }
+    // 2. anything still running (old builds without the quit request) is terminated
+    let me = std::process::id();
+    let mut sys = System::new();
+    sys.refresh_processes(ProcessesToUpdate::All, true);
+    let mut killed = false;
+    for p in sys.processes().values() {
+        if p.pid().as_u32() != me && p.name().to_string_lossy().eq_ignore_ascii_case("ludora-menu.exe") {
+            killed |= p.kill();
+        }
+    }
+    if killed {
+        std::thread::sleep(Duration::from_millis(600));
+    }
+}
+
+/// Local relay on 127.0.0.1:29010 so Ludora's `game_console` (and AI agents) can use the
+/// game console while this menu holds the game's only VConsole connection.
+/// Protocol: one JSON line {"commands": [...], "wait_ms": n} -> one JSON line {"connected", "output": [...]}.
+fn relay(shared: Arc<Mutex<GameState>>, tx: Sender<Vec<String>>) {
+    use std::io::{BufRead, BufReader, Write};
+    let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", RELAY_PORT)) else { return };
+    for stream in listener.incoming().flatten() {
+        let shared = shared.clone();
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut line = String::new();
+            let mut rd = BufReader::new(stream.try_clone().ok()?);
+            rd.read_line(&mut line).ok()?;
+            let req: serde_json::Value = serde_json::from_str(&line).ok()?;
+            if req["quit"] == serde_json::json!(true) {
+                let mut s = stream;
+                let _ = writeln!(s, "{}", serde_json::json!({"quitting": true}));
+                shared.lock().unwrap().quit = true;
+                return Some(());
+            }
+            let cmds: Vec<String> = req["commands"].as_array()?.iter().filter_map(|c| c.as_str().map(|s| s.to_string())).collect();
+            let wait = req["wait_ms"].as_u64().unwrap_or(1500).min(30000);
+            let (connected, start) = {
+                let g = shared.lock().unwrap();
+                (g.connected, g.total)
+            };
+            let mut out = Vec::new();
+            if connected {
+                let _ = tx.send(cmds);
+                std::thread::sleep(Duration::from_millis(wait));
+                let g = shared.lock().unwrap();
+                let first = g.total.saturating_sub(g.lines.len() as u64);
+                for (i, l) in g.lines.iter().enumerate() {
+                    if first + i as u64 >= start && !l.starts_with("> ") {
+                        out.push(l.clone());
+                    }
+                }
+            }
+            let resp = serde_json::json!({"connected": connected, "output": out});
+            let mut s = stream;
+            let _ = writeln!(s, "{}", resp);
+            Some(())
+        });
+    }
+}
+
 fn main() {
+    if !std::env::args().any(|a| a == "--screenshot") {
+        replace_older_copies();
+    }
     let el = EventLoop::<UserEvent>::with_user_event().build().expect("event loop");
     let proxy = el.create_proxy();
     let shared = Arc::new(Mutex::new(GameState::default()));
@@ -781,7 +944,15 @@ fn main() {
         let p = proxy.clone();
         std::thread::spawn(move || worker(s, rx, p));
     }
-    hotkey_thread(proxy.clone());
+    {
+        let s = shared.clone();
+        let t = tx.clone();
+        std::thread::spawn(move || relay(s, t));
+    }
+    let capture_mode = std::env::args().any(|a| a == "--screenshot");
+    if !capture_mode {
+        hotkey_thread(proxy.clone());
+    }
     let mut app = App {
         proxy,
         gfx: None,
@@ -805,6 +976,8 @@ fn main() {
     };
     if app.capture.is_some() {
         app.visible = true;
+    } else if std::env::args().any(|a| a == "--hidden") {
+        app.visible = false; // start in the background; INS shows it
     }
     el.run_app(&mut app).expect("run");
 }
