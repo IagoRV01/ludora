@@ -1,0 +1,173 @@
+//! steamai - Steam for AI agents.
+//!
+//!   steamai mcp                      MCP server on stdio (for Claude, Codex, Gemini/Antigravity, Qwen...)
+//!   steamai serve [--port 8787]      local HTTP API
+//!   steamai tools                    tool catalogue (JSON schemas)
+//!   steamai <tool> [app] [k=v ...]   run one tool, JSON on stdout
+//!   steamai call <tool> '<json>'     run one tool with JSON arguments
+
+mod actions;
+mod config;
+mod engine;
+mod files;
+mod http;
+mod mcp;
+mod steam;
+mod store;
+mod tools;
+mod vdf;
+mod vpk;
+
+use serde_json::{json, Map, Value};
+
+const ALIASES: &[(&str, &str)] = &[
+    ("status", "steam_status"),
+    ("games", "list_installed"),
+    ("installed", "list_installed"),
+    ("library", "list_library"),
+    ("info", "game_info"),
+    ("launch", "launch_game"),
+    ("play", "launch_game"),
+    ("stop", "stop_game"),
+    ("search", "store_search"),
+    ("logs", "game_logs"),
+    ("workshop", "workshop_items"),
+    ("ls", "files_list"),
+    ("cat", "files_read"),
+    ("grep", "files_search"),
+];
+
+fn usage() -> String {
+    let mut s = String::from(
+        "steamai - Steam for AI agents\n\n\
+         USAGE\n  steamai mcp                       run as an MCP server on stdio\n  \
+         steamai serve [--port 8787]       local HTTP API on 127.0.0.1\n  \
+         steamai tools                     print the tool catalogue (JSON)\n  \
+         steamai <tool> [app] [key=value]  run a tool (first bare word = app id or name)\n  \
+         steamai call <tool> '<json>'      run a tool with JSON arguments\n\nEXAMPLES\n  \
+         steamai status\n  steamai games\n  steamai info \"left 4 dead 2\"\n  \
+         steamai launch 550 args=\"-console -novid\" dry_run=true\n  \
+         steamai vpk_list 550 vpk=left4dead2/pak01_dir.vpk filter=scripts/vscripts/*.nut\n\nTOOLS\n",
+    );
+    for t in tools::catalogue() {
+        s.push_str(&format!("  {:<20} {}\n", t.name, t.description.split(". ").next().unwrap_or("")));
+    }
+    s.push_str("\nALIASES\n  ");
+    s.push_str(&ALIASES.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>().join("  "));
+    s.push('\n');
+    s
+}
+
+fn parse_value(v: &str) -> Value {
+    if v == "true" || v == "false" {
+        return json!(v == "true");
+    }
+    if let Ok(n) = v.parse::<i64>() {
+        return json!(n);
+    }
+    if (v.starts_with('[') || v.starts_with('{')) && serde_json::from_str::<Value>(v).is_ok() {
+        return serde_json::from_str(v).unwrap();
+    }
+    json!(v)
+}
+
+/// Print JSON; a closed pipe (`| head`) is not an error.
+fn out(v: &Value) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = writeln!(o, "{}", serde_json::to_string_pretty(v).unwrap());
+    let _ = o.flush();
+}
+
+fn emit(r: Result<Value, String>) -> i32 {
+    match r {
+        Ok(v) => {
+            out(&v);
+            0
+        }
+        Err(e) => {
+            out(&json!({"error": e}));
+            1
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let code = match args.first().map(|s| s.as_str()) {
+        None | Some("-h") | Some("--help") | Some("help") => {
+            print!("{}", usage());
+            0
+        }
+        Some("-V") | Some("--version") => {
+            println!("steamai {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        Some("mcp") => {
+            mcp::serve();
+            0
+        }
+        Some("serve") => {
+            let port = args.iter().position(|a| a == "--port").and_then(|i| args.get(i + 1)).and_then(|p| p.parse().ok()).unwrap_or(8787);
+            match http::serve(port) {
+                Ok(()) => 0,
+                Err(e) => {
+                    eprintln!("cannot listen on 127.0.0.1:{port}: {e}");
+                    1
+                }
+            }
+        }
+        Some("tools") => emit(Ok(json!(tools::catalogue().iter().map(|t| json!({"name": t.name, "description": t.description, "input_schema": t.schema, "writes": t.writes})).collect::<Vec<_>>()))),
+        Some("call") => {
+            let name = args.get(1).cloned().unwrap_or_default();
+            let a = args.get(2).map(|s| serde_json::from_str(s).map_err(|e| format!("arguments are not valid JSON: {e}")));
+            match a {
+                Some(Err(e)) => emit(Err(e)),
+                Some(Ok(v)) => emit(tools::call(&name, &v)),
+                None => emit(tools::call(&name, &json!({}))),
+            }
+        }
+        Some(cmd) => {
+            let name = ALIASES.iter().find(|(a, _)| *a == cmd).map(|(_, t)| t.to_string()).unwrap_or_else(|| cmd.to_string());
+            let cat = tools::catalogue();
+            let Some(tool) = cat.iter().find(|t| t.name == name) else {
+                eprint!("{}", usage());
+                std::process::exit(2);
+            };
+            let props = tool.schema["properties"].as_object().cloned().unwrap_or_default();
+            let mut m = Map::new();
+            let mut positional = Vec::new();
+            for a in &args[1..] {
+                if a.starts_with('{') {
+                    if let Ok(Value::Object(o)) = serde_json::from_str::<Value>(a) {
+                        m.extend(o);
+                        continue;
+                    }
+                }
+                match a.split_once('=') {
+                    Some((k, v)) if props.contains_key(k) => {
+                        m.insert(k.to_string(), parse_value(v));
+                    }
+                    _ => positional.push(a.clone()),
+                }
+            }
+            // bare words fill the first required/likely parameters in order
+            let order = ["app", "action", "term", "path", "regex", "vpk", "key", "value"];
+            let free: Vec<&str> = order.iter().copied().filter(|k| props.contains_key(*k) && !m.contains_key(*k)).collect();
+            let mut slots = free.into_iter();
+            for p in positional {
+                match slots.next() {
+                    Some(k) => {
+                        m.insert(k.to_string(), parse_value(&p));
+                    }
+                    None => {
+                        eprintln!("unexpected argument '{p}'");
+                        std::process::exit(2);
+                    }
+                }
+            }
+            emit(tools::call(&name, &Value::Object(m)))
+        }
+    };
+    std::process::exit(code);
+}

@@ -1,0 +1,11 @@
+# steam-ai: only source, docs and scripts are committed
+/target/
+/tools/
+/debug/
+/frames/
+/assets/
+**/steamai-data/
+*.exe
+*.pdb
+*.vpk
+.env

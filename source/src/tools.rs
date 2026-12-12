@@ -1,0 +1,405 @@
+//! The tool catalogue: one definition (name, description, JSON schema) and one
+//! handler per tool. MCP, HTTP and the CLI all go through `call`.
+
+use crate::actions::{self, LaunchReq};
+use crate::steam::{self, Res};
+use crate::{config, files, store, vpk};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub struct Tool {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub schema: Value,
+    pub writes: bool,
+}
+
+fn app_prop() -> Value {
+    json!({"type": ["integer", "string"], "description": "Steam app id (e.g. 550) or game name, full or partial (e.g. \"left 4 dead 2\")"})
+}
+fn root_prop() -> Value {
+    json!({"type": "string", "enum": ["install", "workshop", "userdata", "sourcemods", "steam", "data"], "default": "install",
+           "description": "Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = the account's per-game data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = Steam folder, data = steamai's own scratch folder (extractions, packs)"})
+}
+
+pub fn catalogue() -> Vec<Tool> {
+    let mut t = vec![
+        Tool { name: "steam_status", writes: false,
+            description: "Start here. Steam install path, whether the client runs, which account is signed in, the game currently running, library folders with free space.",
+            schema: json!({"type": "object", "properties": {}}) },
+        Tool { name: "list_installed", writes: false,
+            description: "Games installed on this PC with app id, install folder, size, build, last played and whether they are ready to play or need an update.",
+            schema: json!({"type": "object", "properties": {
+                "filter": {"type": "string", "description": "substring of the name"},
+                "include_tools": {"type": "boolean", "default": false, "description": "also list redistributables, SDKs, dedicated servers, Proton"}}}) },
+        Tool { name: "list_library", writes: false,
+            description: "Every game in the signed-in account's library (installed or not) with playtime and last played.",
+            schema: json!({"type": "object", "properties": {
+                "filter": {"type": "string"},
+                "sort": {"type": "string", "enum": ["name", "playtime", "recent"], "default": "name"},
+                "limit": {"type": "integer", "default": 200}}}) },
+        Tool { name: "game_info", writes: false,
+            description: "Everything about one game: install folder, size, build, launch configurations (executables + arguments), user launch options, playtime, achievements, running processes, detected engine with modding guide (where mods go, useful launch options, tools), Workshop summary, cloud-save folder.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
+        Tool { name: "game_status", writes: false,
+            description: "Quick state of one game: installed, update/download progress, running processes (pid, memory).",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
+        Tool { name: "launch_game", writes: false,
+            description: "Start a game. mode=steam (default) launches through the Steam client exactly like the Play button. mode=direct runs the game's executable itself with SteamAppId set and captures stdout/stderr to a log file (good for mod testing, no Steam dialogs). Use dry_run to see the command first.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {
+                "app": app_prop(),
+                "args": {"type": ["array", "string"], "items": {"type": "string"}, "description": "extra command-line arguments, e.g. [\"-console\", \"-novid\", \"+map\", \"c1m1_hotel\"]"},
+                "mode": {"type": "string", "enum": ["steam", "direct"], "default": "steam"},
+                "config_index": {"type": "string", "description": "launch configuration index from game_info (direct mode)"},
+                "wait_seconds": {"type": "integer", "default": 0, "description": "wait up to N seconds (max 120) for the game process to appear and return its pid"},
+                "dry_run": {"type": "boolean", "default": false}}}) },
+        Tool { name: "stop_game", writes: false,
+            description: "Terminate every process running from the game's install folder.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
+        Tool { name: "steam_action", writes: false,
+            description: "Drive the Steam client: install, uninstall, validate (restores original files, undoing manual mods), store_page, library_page, workshop_page, properties, backup, downloads, library, console, friends, settings, start (silent, tray only), start_visible, shutdown. Install/uninstall show a Steam confirmation dialog.",
+            schema: json!({"type": "object", "required": ["action"], "properties": {
+                "action": {"type": "string", "enum": ["install", "uninstall", "validate", "store_page", "library_page", "workshop_page", "properties", "backup", "downloads", "library", "console", "friends", "settings", "start", "start_visible", "shutdown"]},
+                "app": app_prop(),
+                "dry_run": {"type": "boolean", "default": false}}}) },
+        Tool { name: "workshop_items", writes: false,
+            description: "Steam Workshop items downloaded for a game: id, folder on disk, files, size, update time, optional titles.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(),
+                "with_titles": {"type": "boolean", "default": true, "description": "fetch titles from the public Steam API"},
+                "filter": {"type": "string", "description": "substring of title or id"},
+                "limit": {"type": "integer", "default": 100}}}) },
+        Tool { name: "game_logs", writes: false,
+            description: "Find a game's log files (Source console.log, Unity Player.log, BepInEx/MelonLoader logs, crash dumps, steamai direct-launch logs) and return the tail of the newest one.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "tail_lines": {"type": "integer", "default": 80}}}) },
+        Tool { name: "files_list", writes: false,
+            description: "List files inside a game's folders (sandboxed: paths cannot leave the chosen root).",
+            schema: json!({"type": "object", "properties": {"app": app_prop(), "root": root_prop(),
+                "path": {"type": "string", "default": "", "description": "folder relative to root"},
+                "depth": {"type": "integer", "default": 1, "description": "recursion depth (1 = this folder only)"},
+                "pattern": {"type": "string", "description": "glob (*.cfg, maps/*.bsp) or substring filter"},
+                "limit": {"type": "integer", "default": 300}}}) },
+        Tool { name: "files_read", writes: false,
+            description: "Read a file in a game's folders. Text comes back with line numbers (use start_line/max_lines or tail_lines); binary as a hex preview or base64.",
+            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(),
+                "path": {"type": "string"},
+                "encoding": {"type": "string", "enum": ["auto", "text", "hex", "base64"], "default": "auto"},
+                "start_line": {"type": "integer", "default": 1},
+                "max_lines": {"type": "integer", "default": 400},
+                "tail_lines": {"type": "integer"},
+                "max_bytes": {"type": "integer", "default": 200000}}}) },
+        Tool { name: "files_search", writes: false,
+            description: "Regex search through the text files of a game's folders (configs, scripts, gameinfo, localisation). Binary and >16 MB files are skipped.",
+            schema: json!({"type": "object", "required": ["regex"], "properties": {"app": app_prop(), "root": root_prop(),
+                "path": {"type": "string", "default": ""},
+                "regex": {"type": "string"},
+                "file_glob": {"type": "string", "description": "only files matching, e.g. *.txt or *.nut"},
+                "ignore_case": {"type": "boolean", "default": true},
+                "max_results": {"type": "integer", "default": 100}}}) },
+        Tool { name: "files_write", writes: true,
+            description: "Create or overwrite a file in a game's folders (installing a mod, editing a config). The original is backed up automatically the first time a file is touched, so mod_restore can undo everything. Give content (text), content_base64 (binary) or source_path (copy a file from anywhere on disk, e.g. a built mod).",
+            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(),
+                "path": {"type": "string"},
+                "content": {"type": "string"},
+                "content_base64": {"type": "string"},
+                "source_path": {"type": "string"},
+                "append": {"type": "boolean", "default": false}}}) },
+        Tool { name: "files_delete", writes: true,
+            description: "Delete one file from a game's folders (backed up first, restorable with mod_restore).",
+            schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(), "path": {"type": "string"}}}) },
+        Tool { name: "mod_backups", writes: false,
+            description: "List every file steamai has changed, created or deleted for a game, with the backup of the original.",
+            schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
+        Tool { name: "mod_restore", writes: true,
+            description: "Undo changes: restore originals and remove files that mods added. Without path, reverts the game to its pre-steamai state.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(),
+                "path": {"type": "string", "description": "only this file or folder (relative path as shown by mod_backups)"}}}) },
+        Tool { name: "vpk_list", writes: false,
+            description: "Game archives: Valve VPK (Source / Source 2) and Garry's Mod .gma (Workshop addons). Without vpk: lists the VPKs in the game. With vpk: lists files inside it, filterable by glob. Workshop .gma files: use the absolute path from workshop_items.",
+            schema: json!({"type": "object", "properties": {"app": app_prop(),
+                "vpk": {"type": "string", "description": "*_dir.vpk path relative to the install folder, or absolute"},
+                "filter": {"type": "string", "description": "glob like scripts/vscripts/*.nut or substring"},
+                "offset": {"type": "integer", "default": 0},
+                "limit": {"type": "integer", "default": 300}}}) },
+        Tool { name: "vpk_extract", writes: false,
+            description: "Extract files from a VPK or .gma into steamai's data folder (or return one small text file inline). The game itself is never modified.",
+            schema: json!({"type": "object", "required": ["vpk"], "properties": {"app": app_prop(),
+                "vpk": {"type": "string"},
+                "files": {"type": "array", "items": {"type": "string"}, "description": "exact paths inside the VPK"},
+                "filter": {"type": "string", "description": "glob/substring: extract every match"},
+                "inline": {"type": "boolean", "default": false, "description": "return the content of a single text file instead of writing it"},
+                "max_files": {"type": "integer", "default": 5000}}}) },
+        Tool { name: "vpk_pack", writes: true,
+            description: "Pack a folder into a single-file VPK v1 (Left 4 Dead 1/2, Portal 2, Garry's Mod, Alien Swarm addon format). With app and a relative output, the VPK is installed into the game folder with backup tracking (e.g. output=left4dead2/addons/mymod.vpk).",
+            schema: json!({"type": "object", "required": ["source_dir", "output"], "properties": {"app": app_prop(),
+                "source_dir": {"type": "string", "description": "absolute folder, or relative to steamai's data folder"},
+                "output": {"type": "string", "description": "absolute .vpk path, or relative to the game's install folder when app is given"}}}) },
+        Tool { name: "store_search", writes: false,
+            description: "Search the public Steam store (games you may not own).",
+            schema: json!({"type": "object", "required": ["term"], "properties": {"term": {"type": "string"}}}) },
+        Tool { name: "store_details", writes: false,
+            description: "Public store page data for an app: description, genres, price, platforms, requirements, Workshop support.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
+        Tool { name: "set_launch_options", writes: true,
+            description: "Set the persistent launch options shown in the game's Steam properties. Only possible while Steam is closed (Steam rewrites its config on exit); the previous config is backed up.",
+            schema: json!({"type": "object", "required": ["app", "options"], "properties": {"app": app_prop(), "options": {"type": "string", "description": "e.g. -novid -console %command%"}}}) },
+        Tool { name: "config_get", writes: false,
+            description: "Show steamai settings and what each one does.",
+            schema: json!({"type": "object", "properties": {}}) },
+        Tool { name: "config_set", writes: false,
+            description: "Change a steamai setting (webapi_key, country, language, allow_writes). Empty value removes it.",
+            schema: json!({"type": "object", "required": ["key", "value"], "properties": {"key": {"type": "string"}, "value": {"type": "string"}}}) },
+    ];
+    t.shrink_to_fit();
+    t
+}
+
+// ---------------------------------------------------------------- arg helpers
+
+fn s<'a>(a: &'a Value, k: &str) -> Option<&'a str> {
+    a.get(k).and_then(|v| v.as_str())
+}
+fn n(a: &Value, k: &str, d: u64) -> u64 {
+    a.get(k).and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).unwrap_or(d)
+}
+fn b(a: &Value, k: &str, d: bool) -> bool {
+    a.get(k).and_then(|v| v.as_bool().or_else(|| v.as_str().map(|x| x == "true" || x == "1"))).unwrap_or(d)
+}
+fn app(root: &Path, a: &Value) -> Res<u32> {
+    let v = a.get("app").or_else(|| a.get("appid")).ok_or("missing 'app' (app id or game name)")?;
+    actions::resolve_app(root, v)
+}
+fn opt_app(root: &Path, a: &Value) -> Res<Option<u32>> {
+    match a.get("app").or_else(|| a.get("appid")) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => actions::resolve_app(root, v).map(Some),
+    }
+}
+
+fn vpk_path(root: &Path, a: &Value) -> Res<PathBuf> {
+    let p = s(a, "vpk").ok_or("missing 'vpk'")?;
+    let pp = Path::new(p);
+    if pp.is_absolute() {
+        return Ok(pp.to_path_buf());
+    }
+    let appid = opt_app(root, a)?.ok_or("relative vpk path needs 'app'")?;
+    let base = files::root_dir(Some(appid), "install")?;
+    files::resolve(&base, p)
+}
+
+// ---------------------------------------------------------------- dispatch
+
+pub fn call(name: &str, a: &Value) -> Res<Value> {
+    let a = if a.is_null() { &json!({}) } else { a };
+    if let Some(t) = catalogue().iter().find(|t| t.name == name) {
+        if t.writes && !config::writes_allowed() {
+            return Err("steamai is in read-only mode (config allow_writes=false)".into());
+        }
+    } else {
+        return Err(format!("unknown tool '{name}'. Call list_tools / tools/list for the catalogue."));
+    }
+    let root = steam::steam_root()?;
+    match name {
+        "steam_status" => actions::status(),
+        "list_installed" => actions::list_installed(b(a, "include_tools", false), s(a, "filter")),
+        "list_library" => actions::list_library(s(a, "filter"), s(a, "sort").unwrap_or("name"), n(a, "limit", 200) as usize),
+        "game_info" => actions::game_info(&root, app(&root, a)?),
+        "game_status" => actions::game_status(&root, app(&root, a)?),
+        "launch_game" => {
+            let args: Vec<String> = match a.get("args") {
+                Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+                Some(Value::String(s)) => s.split_whitespace().map(|x| x.to_string()).collect(),
+                _ => vec![],
+            };
+            actions::launch(&root, LaunchReq {
+                appid: app(&root, a)?,
+                args,
+                mode: s(a, "mode").unwrap_or("steam").to_string(),
+                config_index: a.get("config_index").map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())),
+                wait_seconds: n(a, "wait_seconds", 0).min(120),
+                dry_run: b(a, "dry_run", false),
+            })
+        }
+        "stop_game" => actions::stop_game(&root, app(&root, a)?),
+        "steam_action" => actions::steam_action(&root, s(a, "action").ok_or("missing 'action'")?, opt_app(&root, a)?, b(a, "dry_run", false)),
+        "workshop_items" => actions::workshop_items(&root, app(&root, a)?, b(a, "with_titles", true), s(a, "filter"), n(a, "limit", 100) as usize),
+        "game_logs" => game_logs(&root, app(&root, a)?, n(a, "tail_lines", 80) as usize),
+        "files_list" => {
+            let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;
+            files::list(&base, s(a, "path").unwrap_or(""), n(a, "depth", 1) as usize, s(a, "pattern"), n(a, "limit", 300) as usize)
+        }
+        "files_read" => {
+            let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;
+            files::read(&base, s(a, "path").ok_or("missing 'path'")?, s(a, "encoding").unwrap_or("auto"), n(a, "start_line", 1) as usize,
+                n(a, "max_lines", 400) as usize, a.get("tail_lines").and_then(|v| v.as_u64()).map(|v| v as usize), n(a, "max_bytes", 200_000) as usize)
+        }
+        "files_search" => {
+            let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;
+            files::search(&base, s(a, "path").unwrap_or(""), s(a, "regex").ok_or("missing 'regex'")?, s(a, "file_glob"), n(a, "max_results", 100) as usize, b(a, "ignore_case", true))
+        }
+        "files_write" => files::write(files::WriteReq {
+            appid: opt_app(&root, a)?,
+            root: s(a, "root").unwrap_or("install"),
+            path: s(a, "path").ok_or("missing 'path'")?,
+            content: s(a, "content"),
+            content_base64: s(a, "content_base64"),
+            source_path: s(a, "source_path"),
+            append: b(a, "append", false),
+        }),
+        "files_delete" => files::delete(opt_app(&root, a)?, s(a, "root").unwrap_or("install"), s(a, "path").ok_or("missing 'path'")?),
+        "mod_backups" => Ok(files::backups(opt_app(&root, a)?)),
+        "mod_restore" => files::restore(opt_app(&root, a)?, s(a, "path")),
+        "vpk_list" => {
+            if a.get("vpk").is_none() {
+                let appid = app(&root, a)?;
+                let base = files::root_dir(Some(appid), "install")?;
+                let mut found = Vec::new();
+                for e in walkdir::WalkDir::new(&base).max_depth(5).into_iter().flatten() {
+                    let n = e.file_name().to_string_lossy().to_lowercase();
+                    if n.ends_with(".vpk") && (n.ends_with("_dir.vpk") || !n.chars().rev().skip(4).take(3).all(|c| c.is_ascii_digit())) {
+                        let rel = e.path().strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/");
+                        found.push(json!({"vpk": rel, "size": e.metadata().map(|m| steam::human_size(m.len())).ok()}));
+                    }
+                }
+                return Ok(json!({"appid": appid, "install": base, "count": found.len(), "archives": found, "hint": "call vpk_list again with vpk=<path> to see the files inside"}));
+            }
+            let v = vpk::Vpk::open(&vpk_path(&root, a)?)?;
+            Ok(vpk::list(&v, s(a, "filter"), n(a, "offset", 0) as usize, n(a, "limit", 300) as usize))
+        }
+        "vpk_extract" => vpk_extract(&root, a),
+        "vpk_pack" => vpk_pack(&root, a),
+        "store_search" => store::search(s(a, "term").ok_or("missing 'term'")?, &config::get_str("country", "US"), &config::get_str("language", "english")),
+        "store_details" => store::details(app(&root, a)?, &config::get_str("country", "US"), &config::get_str("language", "english")),
+        "set_launch_options" => actions::set_launch_options(&root, app(&root, a)?, s(a, "options").ok_or("missing 'options'")?),
+        "config_get" => Ok(json!({
+            "settings": config::redacted(&config::load()),
+            "available": config::KEYS.iter().map(|(k, d)| json!({"key": k, "description": d})).collect::<Vec<_>>(),
+            "file": files::data_dir().join("config.json"),
+        })),
+        "config_set" => config::set(s(a, "key").ok_or("missing 'key'")?, s(a, "value").unwrap_or("")),
+        _ => unreachable!(),
+    }
+}
+
+fn vpk_extract(root: &Path, a: &Value) -> Res<Value> {
+    let path = vpk_path(root, a)?;
+    let v = vpk::Vpk::open(&path)?;
+    let wanted: Vec<&vpk::Entry> = if let Some(list) = a.get("files").and_then(|f| f.as_array()) {
+        let mut out = Vec::new();
+        for f in list.iter().filter_map(|x| x.as_str()) {
+            out.push(v.find(f).ok_or(format!("'{f}' is not in {}", path.display()))?);
+        }
+        out
+    } else if let Some(f) = s(a, "filter") {
+        v.entries.iter().filter(|e| vpk::matches(Some(f), &e.path)).collect()
+    } else {
+        return Err("give 'files' or 'filter'".into());
+    };
+    if b(a, "inline", false) {
+        let e = wanted.first().ok_or("no file matched")?;
+        let data = v.read(e)?;
+        if data.iter().take(4096).any(|&x| x == 0) {
+            return Err(format!("{} is binary; extract it to disk instead", e.path));
+        }
+        let text = String::from_utf8_lossy(&data[..data.len().min(300_000)]).into_owned();
+        return Ok(json!({"path": e.path, "size": data.len(), "content": text}));
+    }
+    let max = n(a, "max_files", 5000) as usize;
+    let vname = path.file_name().unwrap().to_string_lossy().replace("_dir.vpk", "").replace(".vpk", "");
+    let tag = opt_app(root, a)?.map(|x| x.to_string()).unwrap_or_else(|| "vpk".into());
+    let dest = files::data_dir().join("extracted").join(tag).join(vname);
+    let mut written = 0usize;
+    let mut bytes = 0u64;
+    for e in wanted.iter().take(max) {
+        let data = v.read(e)?;
+        let out = files::resolve(&dest, &e.path)?;
+        std::fs::create_dir_all(out.parent().unwrap()).map_err(|er| er.to_string())?;
+        std::fs::write(&out, &data).map_err(|er| er.to_string())?;
+        written += 1;
+        bytes += data.len() as u64;
+    }
+    Ok(json!({"extracted_to": dest, "files": written, "bytes": bytes, "skipped_over_limit": wanted.len().saturating_sub(max),
+              "hint": "read them with files_read root=data path=extracted/..."}))
+}
+
+fn vpk_pack(root: &Path, a: &Value) -> Res<Value> {
+    let src = s(a, "source_dir").ok_or("missing 'source_dir'")?;
+    let srcp = if Path::new(src).is_absolute() { PathBuf::from(src) } else { files::resolve(&files::data_dir(), src)? };
+    let out = s(a, "output").ok_or("missing 'output'")?;
+    let appid = opt_app(root, a)?;
+    if Path::new(out).is_absolute() || appid.is_none() {
+        let outp = if Path::new(out).is_absolute() { PathBuf::from(out) } else { files::resolve(&files::data_dir(), out)? };
+        return vpk::pack(&srcp, &outp);
+    }
+    // build in the data folder, then install with backup tracking
+    let tmp = files::data_dir().join("packs").join(format!("{}-{}.vpk", appid.unwrap(), steam::now_unix()));
+    let mut info = vpk::pack(&srcp, &tmp)?;
+    let w = files::write(files::WriteReq { appid, root: "install", path: out, content: None, content_base64: None, source_path: Some(&tmp.to_string_lossy()), append: false })?;
+    info["installed"] = w;
+    Ok(info)
+}
+
+fn game_logs(root: &Path, appid: u32, tail: usize) -> Res<Value> {
+    let inst = actions::installed(root, appid).ok_or(format!("app {appid} is not installed"))?;
+    let base = inst.install_path();
+    let mut cands: Vec<PathBuf> = Vec::new();
+    for e in walkdir::WalkDir::new(&base).max_depth(4).into_iter().flatten() {
+        if !e.file_type().is_file() {
+            continue;
+        }
+        let n = e.file_name().to_string_lossy().to_lowercase();
+        if n == "console.log" || n == "player.log" || n == "logoutput.log" || n == "latest.log" || n.ends_with(".mdmp") || (n.ends_with(".log") && e.depth() <= 3) {
+            cands.push(e.path().to_path_buf());
+        }
+    }
+    let logs = files::data_dir().join("logs");
+    if let Ok(rd) = std::fs::read_dir(&logs) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with(&format!("{appid}-")) {
+                cands.push(e.path());
+            }
+        }
+    }
+    // Unity: %USERPROFILE%/AppData/LocalLow/<company>/<product>/Player.log
+    if let Some(home) = std::env::var_os("USERPROFILE") {
+        let ll = PathBuf::from(home).join("AppData").join("LocalLow");
+        let norm = |x: &str| x.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+        let gname = norm(&inst.name);
+        if let Ok(companies) = std::fs::read_dir(&ll) {
+            for c in companies.flatten() {
+                if let Ok(prods) = std::fs::read_dir(c.path()) {
+                    for p in prods.flatten() {
+                        let pn = norm(&p.file_name().to_string_lossy());
+                        if !pn.is_empty() && (pn == gname || gname.starts_with(&pn) || pn.starts_with(&gname)) {
+                            for f in ["Player.log", "Player-prev.log"] {
+                                if p.path().join(f).is_file() {
+                                    cands.push(p.path().join(f));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut items: Vec<(PathBuf, std::time::SystemTime, u64)> = cands
+        .into_iter()
+        .filter_map(|p| std::fs::metadata(&p).ok().map(|m| (p, m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len())))
+        .collect();
+    items.sort_by(|a, b| b.1.cmp(&a.1));
+    let list: Vec<Value> = items
+        .iter()
+        .take(20)
+        .map(|(p, t, l)| json!({"path": p, "size": steam::human_size(*l), "modified": t.duration_since(std::time::UNIX_EPOCH).ok().map(|d| steam::fmt_unix(d.as_secs()))}))
+        .collect();
+    let newest = items.iter().find(|(p, _, _)| !p.to_string_lossy().ends_with(".mdmp"));
+    let tail_v = newest.and_then(|(p, _, _)| {
+        let parent = p.parent()?;
+        files::read(parent, &p.file_name()?.to_string_lossy(), "text", 1, 0, Some(tail), 200_000).ok()
+    });
+    Ok(json!({
+        "appid": appid,
+        "logs": list,
+        "newest_tail": tail_v,
+        "hint": if list.is_empty() { Some("No logs found. Source games need -condebug; direct launches (launch_game mode=direct) always write a log.") } else { None },
+    }))
+}
