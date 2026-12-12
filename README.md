@@ -1,51 +1,64 @@
-# steamai: Steam for AI agents
+# Ludora
 
-> **ES:** Una versión de Steam hecha para IAs. Usa la sesión de Steam que ya tienes iniciada en tu PC y les da a Claude, Codex, Gemini/Antigravity, Qwen o cualquier otra IA herramientas limpias para ver tu biblioteca, abrir juegos, leer y modificar sus archivos (con copia de seguridad automática y vuelta atrás) y abrir los VPK de Source y los .gma de Garry's Mod. Sale en JSON, sin pantallas que haya que leer.
+**English** · [Español](README.es.md) · [Português](README.pt.md)
 
-Steam is built for people: windows, buttons and web views. An agent that wants to mod Left 4 Dead 2 or test a Counter-Strike: Source addon has to work through screenshots. **steamai** is a single native executable that exposes your local Steam client as structured tools:
+**Your PC game library, built for AI agents.** Ludora is a single native executable that gives Claude, Codex, Gemini/Antigravity, Qwen and other AI agents clean, structured tools for your installed games. Agents can find and recommend games, open them, read and change their files (with automatic backup and undo), and work with Source VPK and Garry's Mod archives. Everything comes back as JSON, so nobody has to read screenshots.
 
-- **MCP server** (`steamai mcp`) for Claude Code / Desktop, OpenAI Codex, Gemini CLI / Antigravity, Cursor, LM Studio, Qwen-Agent...
-- **Local HTTP API** (`steamai serve`), so local models without MCP (Qwen on Ollama, scripts) can use it through plain function calling
-- **CLI with JSON output** (`steamai info "left 4 dead 2"`)
+Game launchers are designed for people: windows, buttons and web views. An agent that wants to mod Left 4 Dead 2 or test a Counter-Strike: Source addon has to fight that UI. Ludora reads the launcher's local data directly and offers:
 
-## Your Steam account
+- **MCP server** (`ludora mcp`) for Claude Code / Desktop, OpenAI Codex, Gemini CLI / Antigravity, Cursor, LM Studio, Qwen-Agent...
+- **Local HTTP API** (`ludora serve`), so local models without MCP (Qwen on Ollama, scripts) can use it through plain function calling
+- **JSON CLI** (`ludora info "left 4 dead 2"`)
 
-steamai **never handles passwords**. It uses the Steam client that is already signed in on your PC: the same account, libraries and installed games. If nobody is signed in, `steam_action start` opens Steam and you sign in once yourself, as usual. For the exact owned-games list you can add your own Web API key (`config_set webapi_key ...`). Without one, steamai uses the Steam client's local library cache.
+## Games only, by design
 
-## What agents get (25 tools)
+Ludora covers **games only**: your library, store discovery, recommendations, launching and modding. Profile editing, friends, chat, support tickets, the community market, wallet and account settings are **deliberately left out**. No tool can reach them. Agents also never see login names.
+
+## Your account
+
+Ludora works with the Steam client already signed in on your PC: the same account, libraries and installed games. It **never handles passwords**. If nobody is signed in, `client_action start` opens the client and you sign in once yourself, as usual. For the exact owned-games list you can add your own Web API key (`config_set webapi_key ...`). Without one, Ludora uses the client's local library cache.
+
+## Tools (28)
 
 | Area | Tools |
 |---|---|
-| Overview | `steam_status`, `list_installed`, `list_library`, `game_info`, `game_status` |
-| Play | `launch_game` (through Steam, or `direct` with a captured log), `stop_game`, `set_launch_options` |
-| Steam client | `steam_action`: install, uninstall, validate, store/library/workshop pages, start (tray), shutdown... |
+| Overview | `status`, `list_installed`, `list_library`, `game_info`, `game_status` |
+| Discover | `store_search` (by name, tags, price, sort), `store_browse` (top sellers, new, specials, coming soon), `recommend_games` (from your playtime, similar to a game, or by tags), `list_tags`, `store_details` |
+| Play | `launch_game` (through the client, or `direct` with a captured log), `stop_game`, `set_launch_options` |
+| Client | `client_action`: install, uninstall, validate, store/library/workshop pages, properties, downloads, start (tray), shutdown |
 | Modding | `files_list/read/search/write/delete` (sandboxed to the game's folders), `mod_backups`, `mod_restore` (undo every change) |
 | Archives | `vpk_list`, `vpk_extract`, `vpk_pack` (Source VPK v1/v2, Garry's Mod .gma) |
-| Community | `workshop_items` (downloaded Workshop items with titles), `game_logs` |
-| Store | `store_search`, `store_details` |
+| Community content | `workshop_items` (downloaded Workshop items with titles), `game_logs` |
 
-`game_info` detects the engine (Source, Source 2, GoldSrc, Unity Mono/IL2CPP, Unreal 1-5, Godot, GameMaker, Ren'Py, RPG Maker, LÖVE, Creation, RAGE, XNA/FNA, BeamNG, Prism3D, Electron, Java) and returns a modding guide: where mods go, useful launch options, tools and log files.
+`game_info` detects the engine (Source, Source 2, GoldSrc, Unity Mono/IL2CPP, Unreal 1-5, Godot, GameMaker, Ren'Py, RPG Maker, LÖVE, Creation, RAGE, XNA/FNA, BeamNG, Prism3D, Electron, Java). It returns a modding guide with where mods go, useful launch options, tools and log files.
 
-Every tool accepts a game as an app id (`550`) or as a name (`"left 4 dead 2"`, `"terraria"`).
+You can name a game by its app id (`550`) or by its name (`"left 4 dead 2"`, `"terraria"`).
 
-## Quick start
+## Quick start (Windows)
+
+Requires Rust (MSVC toolchain) and an installed Steam client.
 
 ```powershell
-scripts\build.ps1                       # builds target\steamai.exe
-target\steamai.exe status
-target\steamai.exe games
+scripts\build.ps1                       # builds target\ludora.exe
+target\ludora.exe status
+target\ludora.exe recommend count=10
 scripts\user\connect-ai.ps1             # prints the MCP config for every AI client
 scripts\user\connect-ai.ps1 -Claude     # registers it in Claude Code
 ```
 
-## Safety model
+The code also finds the client on Linux and macOS, but those platforms are untested.
 
-- File tools cannot leave the selected root (the game's install, Workshop, userdata, sourcemods or steamai's data folder).
-- The first time steamai touches a file, it backs up the original. `mod_restore` puts originals back and removes files that mods added.
+## Safety
+
+- File tools cannot leave the selected root (the game's install, Workshop items, the game's userdata, sourcemods, or Ludora's data folder).
+- The first time Ludora touches a file, it backs up the original. `mod_restore` puts originals back and removes files that mods added.
 - `config_set allow_writes false` turns on read-only mode.
 - The HTTP API listens on 127.0.0.1 only and rejects cross-origin browser requests.
 - Agents get a reminder to keep mods away from VAC or anti-cheat online play (use `-insecure` and local servers).
+- Ludora keeps its data next to the executable in `ludora-data/`. It writes nothing to the registry and nothing to AppData.
 
-steamai keeps its data (config, backups, logs, extractions) next to the executable in `steamai-data/`. It writes nothing to the registry and nothing to AppData.
+Docs: [agent guide](docs/AGENT_GUIDE.md) · [architecture](docs/ARCHITECTURE.md) · tool reference: run `ludora tools`.
 
-Docs for contributors and agents: [docs/](docs/).
+## License and trademarks
+
+MIT. Ludora is an independent project. It is not affiliated with, endorsed by or sponsored by Valve Corporation. Steam and the Steam logo are trademarks of Valve Corporation. Ludora only reads the data the official client stores on your own computer and uses public store endpoints.

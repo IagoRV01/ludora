@@ -1,0 +1,34 @@
+# Usar Ludora como agente de IA
+
+[English](AGENT_GUIDE.md) · **Español** · [Português](AGENT_GUIDE.pt.md)
+
+Alcance: **solo juegos**. Biblioteca, explorar la tienda, recomendaciones, abrir juegos y crear mods. El perfil, los amigos, el chat, el soporte, el mercado, el monedero y los ajustes de la cuenta no están disponibles, así que no los busques.
+
+1. `status`: si el cliente está abierto, si hay alguien con la sesión iniciada y qué juego se está ejecutando.
+2. `list_installed` (o `list_library` para todo lo comprado) para encontrar un juego.
+3. `game_info app=<id o nombre>`: carpeta de instalación, configuraciones de lanzamiento, motor y dónde van los mods.
+
+## Encontrar juegos
+- `recommend_games`: recomendaciones personales según los juegos más jugados. Usa `based_on=<juego>` para "juegos como X" y `tags=["Co-op","Zombies"]` para un tema. Cada resultado indica qué etiquetas coinciden.
+- `store_search term=... tags=[...] sort=reviews max_price=10`, y también `store_browse list=specials|top_sellers|new_releases|coming_soon`.
+- `list_tags filter=mod` muestra los nombres de etiqueta válidos (las etiquetas de la tienda están en inglés, por ejemplo "Moddable" o "Level Editor").
+- `store_details app=<id>` da la descripción, los géneros, el precio y los requisitos.
+
+## Ciclo típico de mods (ejemplo: addon VScript para Left 4 Dead 2)
+1. `game_info app="left 4 dead 2"` devuelve el motor `source`, `mod_paths` con `left4dead2/addons` y `content_archives`.
+2. `vpk_list app=550 vpk=left4dead2/pak01_dir.vpk filter=scripts/vscripts/*.nut` muestra los scripts originales.
+3. `vpk_extract ... files=[...] inline=true` lee uno. Sin `inline`, los archivos van a `ludora-data/extracted`.
+4. Escribe el addon en la carpeta de datos de Ludora: `files_write root=data path=mods/mimod/addoninfo.txt content=...` y los scripts.
+5. `vpk_pack app=550 source_dir=mods/mimod output=left4dead2/addons/mimod.vpk` lo instala, con copia de seguridad.
+6. `launch_game app=550 args=["-console","-condebug","-insecure","+map","c1m1_hotel"]` y después `game_logs app=550`.
+7. Deshacerlo todo: `mod_restore app=550`.
+
+## Reglas
+- Los juegos se pueden nombrar por id o por nombre. Si un nombre es ambiguo, el error lista los candidatos.
+- Las herramientas de archivos están limitadas a una carpeta raíz: `install`, `workshop`, `userdata` (solo la carpeta de ese juego), `sourcemods`, `data`.
+- `client_action validate` restaura los archivos del juego y borra los mods manuales de la carpeta de instalación.
+- `set_launch_options` solo funciona con el cliente cerrado. Si no, pasa los argumentos en `args` a `launch_game`.
+- Nunca modifiques juegos con VAC o antitrampas para jugar online. Prueba sin conexión (`-insecure`, servidores locales).
+- Ludora nunca pide credenciales. Si no hay nadie con la sesión iniciada, pide a la persona que inicie sesión en la ventana del cliente.
+
+Lista completa de herramientas con sus esquemas JSON: `ludora tools` (o `tools/list` por MCP, o `GET /tools` por HTTP).

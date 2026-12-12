@@ -296,7 +296,7 @@ mod tests {
     use super::*;
     #[test]
     fn pack_roundtrip() {
-        let tmp = std::env::temp_dir().join(format!("steamai_vpk_test_{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("ludora_vpk_test_{}", std::process::id()));
         let src = tmp.join("src");
         std::fs::create_dir_all(src.join("scripts/vscripts")).unwrap();
         std::fs::write(src.join("addoninfo.txt"), b"\"AddonInfo\" {}").unwrap();

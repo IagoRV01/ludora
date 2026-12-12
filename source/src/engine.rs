@@ -66,7 +66,7 @@ pub fn detect(install: &Path) -> Value {
             "modding": {
                 "summary": "Source 2. Content is in VPK v2 archives; addons are built with the official Workshop Tools (launch with -tools). Use vpk_list / vpk_extract to browse assets.",
                 "launch_options": ["-console", "-dev", "-tools", "-insecure (offline testing, keeps you off VAC servers)"],
-                "tools": ["Steam Workshop Tools (DLC/tool of the game)", "Source 2 Viewer (ValveResourceFormat)", "steamai vpk_list / vpk_extract"],
+                "tools": ["Steam Workshop Tools (DLC/tool of the game)", "Source 2 Viewer (ValveResourceFormat)", "ludora vpk_list / vpk_extract"],
                 "notes": ["Never inject or modify files of VAC-protected games for online play; use -insecure and local servers."],
             }
         });
@@ -98,7 +98,7 @@ pub fn detect(install: &Path) -> Value {
                 "summary": "Source engine (GoldSrc successor). Assets are in VPK archives (vpk_list/vpk_extract), overrides go in custom/ or addons/. Scripts: VScript (Squirrel) in scripts/vscripts, configs in cfg/. Pack an addon with vpk_pack.",
                 "mod_paths": mod_paths,
                 "launch_options": ["-console", "-dev", "-condebug (writes console.log in the mod folder)", "-novid", "-insecure (offline testing)", "+map <name>"],
-                "tools": ["Authoring Tools / SDK (Hammer, Faceposer) from the Steam Tools library", "Crowbar (model decompile/compile)", "VTFEdit (textures)", "steamai vpk_list / vpk_extract / vpk_pack"],
+                "tools": ["Authoring Tools / SDK (Hammer, Faceposer) from the Steam Tools library", "Crowbar (model decompile/compile)", "VTFEdit (textures)", "ludora vpk_list / vpk_extract / vpk_pack"],
                 "log_file": format!("{main_mod}/console.log (needs -condebug)"),
             }
         });

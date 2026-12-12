@@ -1,10 +1,10 @@
-//! steamai - Steam for AI agents.
+//! ludora - Ludora: game library tools for AI agents.
 //!
-//!   steamai mcp                      MCP server on stdio (for Claude, Codex, Gemini/Antigravity, Qwen...)
-//!   steamai serve [--port 8787]      local HTTP API
-//!   steamai tools                    tool catalogue (JSON schemas)
-//!   steamai <tool> [app] [k=v ...]   run one tool, JSON on stdout
-//!   steamai call <tool> '<json>'     run one tool with JSON arguments
+//!   ludora mcp                      MCP server on stdio (for Claude, Codex, Gemini/Antigravity, Qwen...)
+//!   ludora serve [--port 8787]      local HTTP API
+//!   ludora tools                    tool catalogue (JSON schemas)
+//!   ludora <tool> [app] [k=v ...]   run one tool, JSON on stdout
+//!   ludora call <tool> '<json>'     run one tool with JSON arguments
 
 mod actions;
 mod config;
@@ -12,6 +12,7 @@ mod engine;
 mod files;
 mod http;
 mod mcp;
+mod recommend;
 mod steam;
 mod store;
 mod tools;
@@ -21,7 +22,8 @@ mod vpk;
 use serde_json::{json, Map, Value};
 
 const ALIASES: &[(&str, &str)] = &[
-    ("status", "steam_status"),
+    ("recommend", "recommend_games"),
+    ("browse", "store_browse"),
     ("games", "list_installed"),
     ("installed", "list_installed"),
     ("library", "list_library"),
@@ -39,15 +41,15 @@ const ALIASES: &[(&str, &str)] = &[
 
 fn usage() -> String {
     let mut s = String::from(
-        "steamai - Steam for AI agents\n\n\
-         USAGE\n  steamai mcp                       run as an MCP server on stdio\n  \
-         steamai serve [--port 8787]       local HTTP API on 127.0.0.1\n  \
-         steamai tools                     print the tool catalogue (JSON)\n  \
-         steamai <tool> [app] [key=value]  run a tool (first bare word = app id or name)\n  \
-         steamai call <tool> '<json>'      run a tool with JSON arguments\n\nEXAMPLES\n  \
-         steamai status\n  steamai games\n  steamai info \"left 4 dead 2\"\n  \
-         steamai launch 550 args=\"-console -novid\" dry_run=true\n  \
-         steamai vpk_list 550 vpk=left4dead2/pak01_dir.vpk filter=scripts/vscripts/*.nut\n\nTOOLS\n",
+        "ludora - Ludora: game library tools for AI agents\n\n\
+         USAGE\n  ludora mcp                       run as an MCP server on stdio\n  \
+         ludora serve [--port 8787]       local HTTP API on 127.0.0.1\n  \
+         ludora tools                     print the tool catalogue (JSON)\n  \
+         ludora <tool> [app] [key=value]  run a tool (first bare word = app id or name)\n  \
+         ludora call <tool> '<json>'      run a tool with JSON arguments\n\nEXAMPLES\n  \
+         ludora status\n  ludora games\n  ludora info \"left 4 dead 2\"\n  \
+         ludora launch 550 args=\"-console -novid\" dry_run=true\n  \
+         ludora vpk_list 550 vpk=left4dead2/pak01_dir.vpk filter=scripts/vscripts/*.nut\n\nTOOLS\n",
     );
     for t in tools::catalogue() {
         s.push_str(&format!("  {:<20} {}\n", t.name, t.description.split(". ").next().unwrap_or("")));
@@ -100,7 +102,7 @@ fn main() {
             0
         }
         Some("-V") | Some("--version") => {
-            println!("steamai {}", env!("CARGO_PKG_VERSION"));
+            println!("ludora {}", env!("CARGO_PKG_VERSION"));
             0
         }
         Some("mcp") => {

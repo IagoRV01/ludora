@@ -1,31 +1,31 @@
-# Connect steamai to your AI tools.
+# Connect ludora to your AI tools.
 #   .\connect-ai.ps1            -> prints the config for every client (changes nothing)
 #   .\connect-ai.ps1 -Claude    -> also registers it in Claude Code (user scope) via `claude mcp add`
 param([switch]$Claude)
-$exe = (Resolve-Path (Join-Path $PSScriptRoot '..\..\target\steamai.exe') -ErrorAction SilentlyContinue)
-if (-not $exe) { Write-Host 'target\steamai.exe not found: run scripts\build.ps1 first'; exit 1 }
+$exe = (Resolve-Path (Join-Path $PSScriptRoot '..\..\target\ludora.exe') -ErrorAction SilentlyContinue)
+if (-not $exe) { Write-Host 'target\ludora.exe not found: run scripts\build.ps1 first'; exit 1 }
 $exe = $exe.Path
 $json = $exe.Replace('\', '\\')
 
 Write-Host "`n=== Claude Code ===" -ForegroundColor Cyan
-Write-Host "claude mcp add --scope user steamai -- `"$exe`" mcp"
+Write-Host "claude mcp add --scope user ludora -- `"$exe`" mcp"
 Write-Host "`n=== Claude Desktop / Cursor / Windsurf / LM Studio / Antigravity (mcp.json style) ===" -ForegroundColor Cyan
 Write-Host @"
 {
   "mcpServers": {
-    "steamai": { "command": "$json", "args": ["mcp"] }
+    "ludora": { "command": "$json", "args": ["mcp"] }
   }
 }
 "@
 Write-Host "`n=== OpenAI Codex CLI (~/.codex/config.toml) ===" -ForegroundColor Cyan
 Write-Host @"
-[mcp_servers.steamai]
+[mcp_servers.ludora]
 command = '$exe'
 args = ["mcp"]
 "@
 Write-Host "`n=== Gemini CLI (~/.gemini/settings.json) ===" -ForegroundColor Cyan
 Write-Host @"
-{ "mcpServers": { "steamai": { "command": "$json", "args": ["mcp"] } } }
+{ "mcpServers": { "ludora": { "command": "$json", "args": ["mcp"] } } }
 "@
 Write-Host "`n=== Local models without MCP (Qwen via Ollama, scripts, curl) ===" -ForegroundColor Cyan
 Write-Host "Start:  `"$exe`" serve --port 8787"
@@ -35,6 +35,6 @@ Write-Host "Or plain CLI: `"$exe`" info terraria"
 
 if ($Claude) {
     if (Get-Command claude -ErrorAction SilentlyContinue) {
-        claude mcp add --scope user steamai -- "$exe" mcp
+        claude mcp add --scope user ludora -- "$exe" mcp
     } else { Write-Host "`n'claude' CLI not found in PATH" -ForegroundColor Yellow }
 }

@@ -18,14 +18,14 @@ fn app_prop() -> Value {
     json!({"type": ["integer", "string"], "description": "Steam app id (e.g. 550) or game name, full or partial (e.g. \"left 4 dead 2\")"})
 }
 fn root_prop() -> Value {
-    json!({"type": "string", "enum": ["install", "workshop", "userdata", "sourcemods", "steam", "data"], "default": "install",
-           "description": "Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = the account's per-game data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = Steam folder, data = steamai's own scratch folder (extractions, packs)"})
+    json!({"type": "string", "enum": ["install", "workshop", "userdata", "sourcemods", "data"], "default": "install",
+           "description": "Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, data = ludora's own scratch folder (extractions, packs)"})
 }
 
 pub fn catalogue() -> Vec<Tool> {
     let mut t = vec![
-        Tool { name: "steam_status", writes: false,
-            description: "Start here. Steam install path, whether the client runs, which account is signed in, the game currently running, library folders with free space.",
+        Tool { name: "status", writes: false,
+            description: "Start here. Whether the Steam client runs and someone is signed in, the game currently running, library folders with free space.",
             schema: json!({"type": "object", "properties": {}}) },
         Tool { name: "list_installed", writes: false,
             description: "Games installed on this PC with app id, install folder, size, build, last played and whether they are ready to play or need an update.",
@@ -56,10 +56,10 @@ pub fn catalogue() -> Vec<Tool> {
         Tool { name: "stop_game", writes: false,
             description: "Terminate every process running from the game's install folder.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
-        Tool { name: "steam_action", writes: false,
-            description: "Drive the Steam client: install, uninstall, validate (restores original files, undoing manual mods), store_page, library_page, workshop_page, properties, backup, downloads, library, console, friends, settings, start (silent, tray only), start_visible, shutdown. Install/uninstall show a Steam confirmation dialog.",
+        Tool { name: "client_action", writes: false,
+            description: "Game actions in the Steam client: install, uninstall, validate (restores original files, undoing manual mods), store_page, library_page, workshop_page, properties, backup, downloads, library, start (silent, tray only), start_visible, shutdown. Install/uninstall show a Steam confirmation dialog. Social, profile, support and account features are intentionally not available.",
             schema: json!({"type": "object", "required": ["action"], "properties": {
-                "action": {"type": "string", "enum": ["install", "uninstall", "validate", "store_page", "library_page", "workshop_page", "properties", "backup", "downloads", "library", "console", "friends", "settings", "start", "start_visible", "shutdown"]},
+                "action": {"type": "string", "enum": ["install", "uninstall", "validate", "store_page", "library_page", "workshop_page", "properties", "backup", "downloads", "library", "start", "start_visible", "shutdown"]},
                 "app": app_prop(),
                 "dry_run": {"type": "boolean", "default": false}}}) },
         Tool { name: "workshop_items", writes: false,
@@ -69,7 +69,7 @@ pub fn catalogue() -> Vec<Tool> {
                 "filter": {"type": "string", "description": "substring of title or id"},
                 "limit": {"type": "integer", "default": 100}}}) },
         Tool { name: "game_logs", writes: false,
-            description: "Find a game's log files (Source console.log, Unity Player.log, BepInEx/MelonLoader logs, crash dumps, steamai direct-launch logs) and return the tail of the newest one.",
+            description: "Find a game's log files (Source console.log, Unity Player.log, BepInEx/MelonLoader logs, crash dumps, ludora direct-launch logs) and return the tail of the newest one.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "tail_lines": {"type": "integer", "default": 80}}}) },
         Tool { name: "files_list", writes: false,
             description: "List files inside a game's folders (sandboxed: paths cannot leave the chosen root).",
@@ -107,10 +107,10 @@ pub fn catalogue() -> Vec<Tool> {
             description: "Delete one file from a game's folders (backed up first, restorable with mod_restore).",
             schema: json!({"type": "object", "required": ["path"], "properties": {"app": app_prop(), "root": root_prop(), "path": {"type": "string"}}}) },
         Tool { name: "mod_backups", writes: false,
-            description: "List every file steamai has changed, created or deleted for a game, with the backup of the original.",
+            description: "List every file ludora has changed, created or deleted for a game, with the backup of the original.",
             schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
         Tool { name: "mod_restore", writes: true,
-            description: "Undo changes: restore originals and remove files that mods added. Without path, reverts the game to its pre-steamai state.",
+            description: "Undo changes: restore originals and remove files that mods added. Without path, reverts the game to its pre-ludora state.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(),
                 "path": {"type": "string", "description": "only this file or folder (relative path as shown by mod_backups)"}}}) },
         Tool { name: "vpk_list", writes: false,
@@ -121,7 +121,7 @@ pub fn catalogue() -> Vec<Tool> {
                 "offset": {"type": "integer", "default": 0},
                 "limit": {"type": "integer", "default": 300}}}) },
         Tool { name: "vpk_extract", writes: false,
-            description: "Extract files from a VPK or .gma into steamai's data folder (or return one small text file inline). The game itself is never modified.",
+            description: "Extract files from a VPK or .gma into ludora's data folder (or return one small text file inline). The game itself is never modified.",
             schema: json!({"type": "object", "required": ["vpk"], "properties": {"app": app_prop(),
                 "vpk": {"type": "string"},
                 "files": {"type": "array", "items": {"type": "string"}, "description": "exact paths inside the VPK"},
@@ -131,11 +131,30 @@ pub fn catalogue() -> Vec<Tool> {
         Tool { name: "vpk_pack", writes: true,
             description: "Pack a folder into a single-file VPK v1 (Left 4 Dead 1/2, Portal 2, Garry's Mod, Alien Swarm addon format). With app and a relative output, the VPK is installed into the game folder with backup tracking (e.g. output=left4dead2/addons/mymod.vpk).",
             schema: json!({"type": "object", "required": ["source_dir", "output"], "properties": {"app": app_prop(),
-                "source_dir": {"type": "string", "description": "absolute folder, or relative to steamai's data folder"},
+                "source_dir": {"type": "string", "description": "absolute folder, or relative to ludora's data folder"},
                 "output": {"type": "string", "description": "absolute .vpk path, or relative to the game's install folder when app is given"}}}) },
         Tool { name: "store_search", writes: false,
-            description: "Search the public Steam store (games you may not own).",
-            schema: json!({"type": "object", "required": ["term"], "properties": {"term": {"type": "string"}}}) },
+            description: "Find games in the store by name and/or tags (genres like \"Zombies\", \"Co-op\", \"Moddable\", \"Level Editor\"), sorted and price-filtered. Games only.",
+            schema: json!({"type": "object", "properties": {
+                "term": {"type": "string", "description": "name or keywords"},
+                "tags": {"type": ["array", "string"], "items": {"type": "string"}, "description": "store tag names, all must match, e.g. [\"Zombies\", \"Co-op\"]"},
+                "sort": {"type": "string", "enum": ["relevance", "reviews", "release", "price", "top_sellers"], "default": "relevance"},
+                "max_price": {"type": "integer", "description": "maximum price in whole currency units (0 = free only)"},
+                "count": {"type": "integer", "default": 25}}}) },
+        Tool { name: "store_browse", writes: false,
+            description: "Current store front lists: top_sellers, new_releases, specials (discounts), coming_soon.",
+            schema: json!({"type": "object", "properties": {"list": {"type": "string", "enum": ["top_sellers", "new_releases", "specials", "coming_soon"], "default": "top_sellers"}}}) },
+        Tool { name: "recommend_games", writes: false,
+            description: "Personal recommendations of games the user does not own yet. Built from the tags of their most played games (weighted by playtime), or similar to one game (based_on), or from given tags. Each result says which tags matched.",
+            schema: json!({"type": "object", "properties": {
+                "based_on": app_prop(),
+                "tags": {"type": ["array", "string"], "items": {"type": "string"}, "description": "use these tags instead of the library profile"},
+                "count": {"type": "integer", "default": 15},
+                "max_price": {"type": "integer", "description": "maximum price in whole currency units"},
+                "include_owned": {"type": "boolean", "default": false}}}) },
+        Tool { name: "list_tags", writes: false,
+            description: "All store tag names (genres, themes, features) usable in store_search / recommend_games.",
+            schema: json!({"type": "object", "properties": {"filter": {"type": "string"}}}) },
         Tool { name: "store_details", writes: false,
             description: "Public store page data for an app: description, genres, price, platforms, requirements, Workshop support.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
@@ -143,10 +162,10 @@ pub fn catalogue() -> Vec<Tool> {
             description: "Set the persistent launch options shown in the game's Steam properties. Only possible while Steam is closed (Steam rewrites its config on exit); the previous config is backed up.",
             schema: json!({"type": "object", "required": ["app", "options"], "properties": {"app": app_prop(), "options": {"type": "string", "description": "e.g. -novid -console %command%"}}}) },
         Tool { name: "config_get", writes: false,
-            description: "Show steamai settings and what each one does.",
+            description: "Show ludora settings and what each one does.",
             schema: json!({"type": "object", "properties": {}}) },
         Tool { name: "config_set", writes: false,
-            description: "Change a steamai setting (webapi_key, country, language, allow_writes). Empty value removes it.",
+            description: "Change a ludora setting (webapi_key, country, language, allow_writes). Empty value removes it.",
             schema: json!({"type": "object", "required": ["key", "value"], "properties": {"key": {"type": "string"}, "value": {"type": "string"}}}) },
     ];
     t.shrink_to_fit();
@@ -163,6 +182,13 @@ fn n(a: &Value, k: &str, d: u64) -> u64 {
 }
 fn b(a: &Value, k: &str, d: bool) -> bool {
     a.get(k).and_then(|v| v.as_bool().or_else(|| v.as_str().map(|x| x == "true" || x == "1"))).unwrap_or(d)
+}
+fn list_arg(a: &Value, k: &str) -> Vec<String> {
+    match a.get(k) {
+        Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
+        Some(Value::String(s)) if !s.is_empty() => s.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect(),
+        _ => vec![],
+    }
 }
 fn app(root: &Path, a: &Value) -> Res<u32> {
     let v = a.get("app").or_else(|| a.get("appid")).ok_or("missing 'app' (app id or game name)")?;
@@ -192,14 +218,14 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
     let a = if a.is_null() { &json!({}) } else { a };
     if let Some(t) = catalogue().iter().find(|t| t.name == name) {
         if t.writes && !config::writes_allowed() {
-            return Err("steamai is in read-only mode (config allow_writes=false)".into());
+            return Err("ludora is in read-only mode (config allow_writes=false)".into());
         }
     } else {
         return Err(format!("unknown tool '{name}'. Call list_tools / tools/list for the catalogue."));
     }
     let root = steam::steam_root()?;
     match name {
-        "steam_status" => actions::status(),
+        "status" => actions::status(),
         "list_installed" => actions::list_installed(b(a, "include_tools", false), s(a, "filter")),
         "list_library" => actions::list_library(s(a, "filter"), s(a, "sort").unwrap_or("name"), n(a, "limit", 200) as usize),
         "game_info" => actions::game_info(&root, app(&root, a)?),
@@ -220,7 +246,7 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
             })
         }
         "stop_game" => actions::stop_game(&root, app(&root, a)?),
-        "steam_action" => actions::steam_action(&root, s(a, "action").ok_or("missing 'action'")?, opt_app(&root, a)?, b(a, "dry_run", false)),
+        "client_action" => actions::steam_action(&root, s(a, "action").ok_or("missing 'action'")?, opt_app(&root, a)?, b(a, "dry_run", false)),
         "workshop_items" => actions::workshop_items(&root, app(&root, a)?, b(a, "with_titles", true), s(a, "filter"), n(a, "limit", 100) as usize),
         "game_logs" => game_logs(&root, app(&root, a)?, n(a, "tail_lines", 80) as usize),
         "files_list" => {
@@ -267,7 +293,41 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
         }
         "vpk_extract" => vpk_extract(&root, a),
         "vpk_pack" => vpk_pack(&root, a),
-        "store_search" => store::search(s(a, "term").ok_or("missing 'term'")?, &config::get_str("country", "US"), &config::get_str("language", "english")),
+        "store_search" => {
+            let tags = list_arg(a, "tags");
+            let (cc, lang) = (config::get_str("country", "US"), config::get_str("language", "english"));
+            if tags.is_empty() && a.get("sort").is_none() && a.get("max_price").is_none() {
+                return store::search(s(a, "term").ok_or("give 'term' and/or 'tags'")?, &cc, &lang);
+            }
+            let (ids, unknown) = store::tag_ids_from_names(&tags)?;
+            if !unknown.is_empty() {
+                return Err(format!("unknown tags: {} (see list_tags)", unknown.join(", ")));
+            }
+            let all = store::popular_tags()?;
+            let (total, mut rows) = store::search_tags(&ids, s(a, "term"), s(a, "sort").unwrap_or("relevance"), a.get("max_price").and_then(|v| v.as_u64()), n(a, "count", 25).min(100) as usize, &cc, &lang)?;
+            rows.truncate(n(a, "count", 25) as usize);
+            for r in rows.iter_mut() {
+                let t: Vec<String> = r["_tags"].as_array().map(|x| x.iter().filter_map(|v| v.as_u64()).take(6).map(|id| store::tag_name(&all, id)).collect()).unwrap_or_default();
+                r.as_object_mut().unwrap().remove("_tags");
+                r["tags"] = json!(t);
+            }
+            Ok(json!({"term": s(a, "term"), "tags": tags, "total_matches": total, "count": rows.len(), "results": rows}))
+        }
+        "store_browse" => store::browse(s(a, "list").unwrap_or("top_sellers"), &config::get_str("country", "US"), &config::get_str("language", "english")),
+        "recommend_games" => crate::recommend::recommend(&root, crate::recommend::Req {
+            based_on: match a.get("based_on") { None | Some(Value::Null) => None, Some(v) => Some(actions::resolve_app(&root, v)?) },
+            tags: list_arg(a, "tags"),
+            count: n(a, "count", 15).min(50) as usize,
+            max_price: a.get("max_price").and_then(|v| v.as_u64()),
+            include_owned: b(a, "include_owned", false),
+            cc: &config::get_str("country", "US"),
+            lang: &config::get_str("language", "english"),
+        }),
+        "list_tags" => {
+            let f = s(a, "filter").map(|x| x.to_lowercase());
+            let t: Vec<String> = store::popular_tags()?.into_iter().map(|(_, n)| n).filter(|n| f.as_ref().map(|f| n.to_lowercase().contains(f)).unwrap_or(true)).collect();
+            Ok(json!({"count": t.len(), "tags": t}))
+        }
         "store_details" => store::details(app(&root, a)?, &config::get_str("country", "US"), &config::get_str("language", "english")),
         "set_launch_options" => actions::set_launch_options(&root, app(&root, a)?, s(a, "options").ok_or("missing 'options'")?),
         "config_get" => Ok(json!({

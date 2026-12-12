@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new().timeout(Duration::from_secs(12)).user_agent("steamai/0.1").build()
+    ureq::AgentBuilder::new().timeout(Duration::from_secs(12)).user_agent("ludora/0.1").build()
 }
 
 fn get(url: &str) -> Res<Value> {
@@ -115,4 +115,123 @@ pub fn workshop_titles(ids: &[String]) -> Res<HashMap<String, String>> {
         }
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------- discovery
+
+static TAGS: std::sync::Mutex<Option<Vec<(u64, String)>>> = std::sync::Mutex::new(None);
+
+/// Store tag ids and names (cached for the life of the process).
+pub fn popular_tags() -> Res<Vec<(u64, String)>> {
+    let mut g = TAGS.lock().unwrap();
+    if let Some(t) = &*g {
+        return Ok(t.clone());
+    }
+    let v = get("https://store.steampowered.com/tagdata/populartags/english")?;
+    let tags: Vec<(u64, String)> = v
+        .as_array()
+        .ok_or("bad tag list")?
+        .iter()
+        .filter_map(|t| Some((t["tagid"].as_u64()?, t["name"].as_str()?.to_string())))
+        .collect();
+    *g = Some(tags.clone());
+    Ok(tags)
+}
+
+pub fn tag_name(tags: &[(u64, String)], id: u64) -> String {
+    tags.iter().find(|(i, _)| *i == id).map(|(_, n)| n.clone()).unwrap_or_else(|| format!("tag {id}"))
+}
+
+pub fn tag_ids_from_names(names: &[String]) -> Res<(Vec<u64>, Vec<String>)> {
+    let tags = popular_tags()?;
+    let mut ids = Vec::new();
+    let mut unknown = Vec::new();
+    for n in names {
+        let q = n.trim().to_lowercase();
+        match tags.iter().find(|(_, t)| t.to_lowercase() == q).or_else(|| tags.iter().find(|(_, t)| t.to_lowercase().contains(&q))) {
+            Some((id, _)) => ids.push(*id),
+            None => unknown.push(n.clone()),
+        }
+    }
+    Ok((ids, unknown))
+}
+
+fn html_unescape(s: &str) -> String {
+    s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&trade;", "™").replace("&reg;", "®")
+}
+
+/// Store search results page (JSON wrapper around HTML rows). Games only.
+pub fn search_tags(tag_ids: &[u64], term: Option<&str>, sort: &str, max_price: Option<u64>, count: usize, cc: &str, lang: &str) -> Res<(u64, Vec<Value>)> {
+    let tags = tag_ids.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(",");
+    let sort_by = match sort {
+        "reviews" => "Reviews_DESC",
+        "release" => "Released_DESC",
+        "price" => "Price_ASC",
+        "top_sellers" => "_ASC&filter=topsellers",
+        _ => "_ASC",
+    };
+    let mut url = format!(
+        "https://store.steampowered.com/search/results/?query&start=0&count={count}&category1=998&infinite=1&cc={}&l={}&sort_by={sort_by}",
+        enc(cc),
+        enc(lang)
+    );
+    if !tags.is_empty() {
+        url.push_str(&format!("&tags={tags}"));
+    }
+    if let Some(t) = term.filter(|t| !t.is_empty()) {
+        url.push_str(&format!("&term={}", enc(t)));
+    }
+    if let Some(p) = max_price {
+        url.push_str(&format!("&maxprice={p}"));
+    }
+    let v = get(&url)?;
+    let total = v["total_count"].as_u64().unwrap_or(0);
+    let html = v["results_html"].as_str().unwrap_or("");
+    let re_row = regex::Regex::new(r#"(?s)<a href="[^"]*"\s+(?:data-ds-[^>]*?)?data-ds-appid="(\d+)".*?</a>"#).unwrap();
+    let re_title = regex::Regex::new(r#"<span class="title">(.*?)</span>"#).unwrap();
+    let re_price = regex::Regex::new(r#"discount_final_price[^>]*>([^<]*)<"#).unwrap();
+    let re_review = regex::Regex::new(r#"data-tooltip-html="([^"&]*)&lt;br&gt;(\d+)% of the ([\d,]+) user reviews"#).unwrap();
+    let re_date = regex::Regex::new(r#"search_released[^>]*>\s*([^<]*?)\s*<"#).unwrap();
+    let re_tags = regex::Regex::new(r#"data-ds-tagids="\[([\d,]*)\]""#).unwrap();
+    let mut out = Vec::new();
+    for row in re_row.captures_iter(html) {
+        let block = row.get(0).unwrap().as_str();
+        let appid: u64 = row[1].parse().unwrap_or(0);
+        let review = re_review.captures(block);
+        out.push(json!({
+            "appid": appid,
+            "name": re_title.captures(block).map(|c| html_unescape(&c[1])),
+            "price": re_price.captures(block).map(|c| html_unescape(c[1].trim())).filter(|s| !s.is_empty()),
+            "reviews": review.as_ref().map(|c| json!({"summary": html_unescape(&c[1]), "positive_percent": c[2].parse::<u64>().ok(), "count": c[3].replace(',', "").parse::<u64>().ok()})),
+            "released": re_date.captures(block).map(|c| c[1].to_string()).filter(|s| !s.is_empty()),
+            "_tags": re_tags.captures(block).map(|c| c[1].split(',').filter_map(|x| x.parse::<u64>().ok()).collect::<Vec<_>>()).unwrap_or_default(),
+            "store_url": format!("https://store.steampowered.com/app/{appid}/"),
+        }));
+    }
+    Ok((total, out))
+}
+
+/// Front-page lists: top_sellers, new_releases, specials, coming_soon.
+pub fn browse(list: &str, cc: &str, lang: &str) -> Res<Value> {
+    let v = get(&format!("https://store.steampowered.com/api/featuredcategories?cc={}&l={}", enc(cc), enc(lang)))?;
+    let items = v[list]["items"].as_array().ok_or(format!("unknown list '{list}' (top_sellers, new_releases, specials, coming_soon)"))?;
+    let mut seen = std::collections::HashSet::new();
+    let rows: Vec<Value> = items
+        .iter()
+        .filter(|i| seen.insert(i["id"].as_u64()))
+        .map(|i| {
+            let cur = i["currency"].as_str().unwrap_or("");
+            let price = |k: &str| i[k].as_u64().map(|p| format!("{:.2} {cur}", p as f64 / 100.0));
+            json!({
+                "appid": i["id"],
+                "name": i["name"],
+                "price": price("final_price"),
+                "original_price": if i["discounted"] == json!(true) { price("original_price") } else { None },
+                "discount_percent": i["discount_percent"],
+                "platforms": {"windows": i["windows_available"], "mac": i["mac_available"], "linux": i["linux_available"]},
+                "store_url": format!("https://store.steampowered.com/app/{}/", i["id"]),
+            })
+        })
+        .collect();
+    Ok(json!({"list": list, "count": rows.len(), "items": rows}))
 }

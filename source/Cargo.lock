@@ -290,6 +290,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "ludora"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "crc32fast",
+ "regex",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "ureq",
+ "walkdir",
+ "winreg",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -528,21 +543,6 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
-
-[[package]]
-name = "steamai"
-version = "0.1.0"
-dependencies = [
- "base64",
- "crc32fast",
- "regex",
- "serde",
- "serde_json",
- "sysinfo",
- "ureq",
- "walkdir",
- "winreg",
-]
 
 [[package]]
 name = "subtle"

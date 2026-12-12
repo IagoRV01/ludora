@@ -1,0 +1,64 @@
+# Ludora
+
+[English](README.md) · **Español** · [Português](README.pt.md)
+
+**Tu biblioteca de juegos del PC, pensada para agentes de IA.** Ludora es un único ejecutable nativo. Da a Claude, Codex, Gemini/Antigravity, Qwen y otros agentes de IA herramientas limpias y estructuradas para trabajar con tus juegos instalados. Pueden buscar y recomendar juegos, abrirlos, leer y modificar sus archivos (con copia de seguridad automática y vuelta atrás) y trabajar con los VPK de Source y los archivos de Garry's Mod. Todo sale en JSON, así que nadie tiene que interpretar capturas de pantalla.
+
+Los lanzadores de juegos están diseñados para personas: ventanas, botones y vistas web. Un agente que quiere modear Left 4 Dead 2 o probar un addon de Counter-Strike: Source tiene que pelearse con esa interfaz. Ludora lee directamente los datos locales del lanzador y ofrece:
+
+- **Servidor MCP** (`ludora mcp`) para Claude Code / Desktop, OpenAI Codex, Gemini CLI / Antigravity, Cursor, LM Studio, Qwen-Agent...
+- **API HTTP local** (`ludora serve`), para que los modelos locales sin MCP (Qwen en Ollama, scripts) lo usen con llamadas a funciones normales
+- **CLI en JSON** (`ludora info "left 4 dead 2"`)
+
+## Solo juegos, a propósito
+
+Ludora cubre **solo juegos**: tu biblioteca, explorar la tienda, recomendaciones, abrir juegos y crear mods. Editar el perfil, amigos, chat, tickets de soporte, el mercado de la comunidad, el monedero y los ajustes de la cuenta quedan **fuera a propósito**: ninguna herramienta llega a ellos. Los agentes tampoco ven nunca tu nombre de inicio de sesión.
+
+## Tu cuenta
+
+Ludora usa el cliente de Steam que ya tienes iniciado en tu PC: la misma cuenta, las mismas bibliotecas y los mismos juegos instalados. **Nunca toca contraseñas.** Si no hay nadie con la sesión iniciada, `client_action start` abre el cliente y tú inicias sesión una vez, como siempre. Para tener la lista exacta de juegos comprados puedes añadir tu propia clave de la Web API (`config_set webapi_key ...`). Sin ella, Ludora usa la caché local de la biblioteca del cliente.
+
+## Herramientas (28)
+
+| Área | Herramientas |
+|---|---|
+| Resumen | `status`, `list_installed`, `list_library`, `game_info`, `game_status` |
+| Descubrir | `store_search` (por nombre, etiquetas, precio y orden), `store_browse` (más vendidos, novedades, ofertas, próximamente), `recommend_games` (según tus horas de juego, parecidos a un juego o por etiquetas), `list_tags`, `store_details` |
+| Jugar | `launch_game` (a través del cliente, o `direct` guardando un log), `stop_game`, `set_launch_options` |
+| Cliente | `client_action`: instalar, desinstalar, verificar, páginas de tienda/biblioteca/Workshop, propiedades, descargas, iniciar (en la bandeja), cerrar |
+| Mods | `files_list/read/search/write/delete` (limitados a las carpetas del juego), `mod_backups`, `mod_restore` (deshace cada cambio) |
+| Archivos | `vpk_list`, `vpk_extract`, `vpk_pack` (VPK v1/v2 de Source, .gma de Garry's Mod) |
+| Contenido de la comunidad | `workshop_items` (objetos del Workshop descargados, con título), `game_logs` |
+
+`game_info` detecta el motor (Source, Source 2, GoldSrc, Unity Mono/IL2CPP, Unreal 1-5, Godot, GameMaker, Ren'Py, RPG Maker, LÖVE, Creation, RAGE, XNA/FNA, BeamNG, Prism3D, Electron, Java). Devuelve una guía para modearlo: dónde van los mods, qué opciones de lanzamiento sirven, qué herramientas usar y dónde están los logs.
+
+Puedes nombrar un juego por su app id (`550`) o por su nombre (`"left 4 dead 2"`, `"terraria"`).
+
+## Empezar (Windows)
+
+Necesitas Rust (toolchain MSVC) y el cliente de Steam instalado.
+
+```powershell
+scripts\build.ps1                       # compila target\ludora.exe
+target\ludora.exe status
+target\ludora.exe recommend count=10
+scripts\user\connect-ai.ps1             # muestra la configuración MCP para cada cliente de IA
+scripts\user\connect-ai.ps1 -Claude     # lo registra en Claude Code
+```
+
+El código también encuentra el cliente en Linux y macOS, pero en esos sistemas no está probado.
+
+## Seguridad
+
+- Las herramientas de archivos no pueden salir de la carpeta elegida (la instalación del juego, los objetos del Workshop, los datos del juego en userdata, sourcemods o la carpeta de datos de Ludora).
+- La primera vez que Ludora toca un archivo guarda el original. `mod_restore` devuelve los originales y borra los archivos que añadieron los mods.
+- `config_set allow_writes false` activa el modo de solo lectura.
+- La API HTTP solo escucha en 127.0.0.1 y rechaza peticiones de navegador que vengan de otros sitios.
+- Los agentes reciben un recordatorio para no usar mods en partidas online con VAC o antitrampas (usa `-insecure` y servidores locales).
+- Ludora guarda sus datos junto al ejecutable, en `ludora-data/`. No escribe nada en el registro ni en AppData.
+
+Documentación: [guía para agentes](docs/AGENT_GUIDE.es.md) · [arquitectura](docs/ARCHITECTURE.md) (en inglés) · referencia de herramientas: ejecuta `ludora tools`.
+
+## Licencia y marcas
+
+MIT. Ludora es un proyecto independiente. No está afiliado a Valve Corporation, ni respaldado ni patrocinado por ella. Steam y el logotipo de Steam son marcas de Valve Corporation. Ludora solo lee los datos que el cliente oficial guarda en tu propio ordenador y usa endpoints públicos de la tienda.

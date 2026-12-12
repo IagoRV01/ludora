@@ -107,7 +107,7 @@ pub fn status() -> Res<Value> {
         "client_running": pid.is_some(),
         "client_pid": pid,
         "signed_in_account": signed_in,
-        "note": if signed_in.is_none() { Some("No account is signed in to the running Steam client. Run steam_start and sign in once in the Steam window; steamai never handles passwords.") } else { None },
+        "note": if signed_in.is_none() { Some("No account is signed in to the running Steam client. Run client_action action=start and sign in once in the Steam window; ludora never handles passwords.") } else { None },
         "known_accounts": accounts.len(),
         "running_game": running.map(|id| json!({"appid": id, "name": running_name})),
         "libraries": libs.iter().map(|l| {
@@ -115,7 +115,7 @@ pub fn status() -> Res<Value> {
             json!({"path": l.path, "label": l.label, "apps": l.app_sizes.len(), "free_space": free.map(steam::human_size)})
         }).collect::<Vec<_>>(),
         "installed_apps": installed.len(),
-        "steamai_data_folder": files::data_dir(),
+        "ludora_data_folder": files::data_dir(),
     }))
 }
 
@@ -398,7 +398,7 @@ pub fn launch(root: &Path, req: LaunchReq) -> Res<Value> {
     let info = steam::appinfo(root, req.appid);
     let name = inst.as_ref().map(|a| a.name.clone()).or_else(|| steam::app_name_from_info(info.as_ref()));
     let Some(inst) = inst else {
-        return Err(format!("{} ({}) is not installed. Use steam_action with action=install first.", name.unwrap_or_default(), req.appid));
+        return Err(format!("{} ({}) is not installed. Use client_action with action=install first.", name.unwrap_or_default(), req.appid));
     };
     let install = inst.install_path();
     let mut cmd_desc: Vec<String>;
@@ -531,9 +531,8 @@ pub fn steam_action(root: &Path, action: &str, appid: Option<u32>, dry_run: bool
         "backup" => format!("steam://backup/{}", need()?),
         "downloads" => "steam://open/downloads".into(),
         "library" => "steam://open/games".into(),
-        "console" => "steam://open/console".into(),
-        "friends" => "steam://open/friends".into(),
-        "settings" => "steam://open/settings".into(),
+        // Games-only scope: no friends, chat, profile, support, market, wallet or
+        // client settings. Only the game-related URIs above are reachable.
         "start" => return steam_start(root, true, dry_run),
         "start_visible" => return steam_start(root, false, dry_run),
         "shutdown" => {
@@ -543,7 +542,7 @@ pub fn steam_action(root: &Path, action: &str, appid: Option<u32>, dry_run: bool
             }
             return Ok(json!({"action": "shutdown", "dry_run": dry_run, "note": "Steam is closing; running games keep running but lose Steam features."}));
         }
-        other => return Err(format!("unknown action '{other}'")),
+        other => return Err(format!("unknown or out-of-scope action '{other}'. Ludora only covers games: install, uninstall, validate, store_page, library_page, workshop_page, properties, backup, downloads, library, start, start_visible, shutdown")),
     };
     let exe = steam::steam_exe(root);
     if !dry_run {
@@ -570,7 +569,7 @@ pub fn steam_start(root: &Path, silent: bool, dry_run: bool) -> Res<Value> {
     if !dry_run {
         spawn_detached(&exe, &args)?;
     }
-    Ok(json!({"started": !dry_run, "silent": silent, "note": "Steam signs in with the saved login (Remember me). If no login is saved, the user must sign in once in the Steam window; steamai never asks for or stores passwords."}))
+    Ok(json!({"started": !dry_run, "silent": silent, "note": "Steam signs in with the saved login (Remember me). If no login is saved, the user must sign in once in the Steam window; ludora never asks for or stores passwords."}))
 }
 
 pub fn game_status(root: &Path, appid: u32) -> Res<Value> {
@@ -658,7 +657,7 @@ pub fn workshop_items(root: &Path, appid: u32, with_titles: bool, filter: Option
 
 pub fn set_launch_options(root: &Path, appid: u32, options: &str) -> Res<Value> {
     if steam_running().is_some() {
-        return Err("Steam is running and would overwrite this change on exit. Close Steam first (steam_action action=shutdown), then retry; or pass the arguments to launch_game instead.".into());
+        return Err("Steam is running and would overwrite this change on exit. Close Steam first (client_action action=shutdown), then retry; or pass the arguments to launch_game instead.".into());
     }
     let acc = steam::current_account(root).ok_or("no Steam account found")?;
     let f = steam::userdata_dir(root, acc).join("config").join("localconfig.vdf");

@@ -6,11 +6,12 @@ use crate::tools;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
 
-const INSTRUCTIONS: &str = "steamai exposes the user's local Steam client. Start with steam_status, then list_installed or list_library. \
+const INSTRUCTIONS: &str = "ludora exposes the games side of the user's local Steam client, and only that: library, store discovery, \
+recommendations, launching and modding. Profile, friends, chat, support, market, wallet and account settings are deliberately out of scope. Start with status, then list_installed or list_library. \
 Games can be referenced by app id or by name. For modding: game_info gives the engine, mod folders and launch options; \
 files_* tools are sandboxed to the game's folders and every write is backed up (mod_backups / mod_restore undo it). \
 Never touch VAC/anti-cheat protected games for online play: test mods offline (-insecure, local servers). \
-steamai never handles Steam passwords: if no account is signed in, ask the user to sign in in the Steam window.";
+ludora never handles Steam passwords: if no account is signed in, ask the user to sign in in the Steam window.";
 
 pub fn serve() {
     let stdin = std::io::stdin();
@@ -58,13 +59,13 @@ fn handle(msg: &Value) -> Option<Value> {
             Ok(json!({
                 "protocolVersion": pv,
                 "capabilities": {"tools": {"listChanged": false}},
-                "serverInfo": {"name": "steamai", "title": "Steam for AI agents", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "ludora", "title": "Ludora: game library for AI agents", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": INSTRUCTIONS,
             }))
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools::catalogue().iter().map(|t| {
-            let mut ann = json!({"title": t.name, "readOnlyHint": !t.writes && !matches!(t.name, "launch_game" | "stop_game" | "steam_action" | "config_set"), "openWorldHint": matches!(t.name, "store_search" | "store_details" | "workshop_items")});
+            let mut ann = json!({"title": t.name, "readOnlyHint": !t.writes && !matches!(t.name, "launch_game" | "stop_game" | "client_action" | "config_set"), "openWorldHint": matches!(t.name, "store_search" | "store_details" | "store_browse" | "recommend_games" | "list_tags" | "workshop_items")});
             if matches!(t.name, "stop_game" | "files_delete" | "mod_restore") { ann["destructiveHint"] = json!(true); }
             json!({"name": t.name, "description": t.description, "inputSchema": t.schema, "annotations": ann})
         }).collect::<Vec<_>>()})),

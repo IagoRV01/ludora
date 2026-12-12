@@ -14,7 +14,7 @@ pub const STEAMID64_BASE: u64 = 76561197960265728;
 pub type Res<T> = Result<T, String>;
 
 pub fn steam_root() -> Res<PathBuf> {
-    if let Ok(p) = std::env::var("STEAMAI_STEAM_PATH") {
+    if let Ok(p) = std::env::var("LUDORA_STEAM_PATH") {
         let p = PathBuf::from(p);
         if p.join("steamapps").is_dir() {
             return Ok(p);
@@ -68,7 +68,7 @@ pub fn steam_root() -> Res<PathBuf> {
             }
         }
     }
-    Err("Steam installation not found (set STEAMAI_STEAM_PATH)".into())
+    Err("Steam installation not found (set LUDORA_STEAM_PATH)".into())
 }
 
 pub fn steam_exe(root: &Path) -> PathBuf {
@@ -264,16 +264,14 @@ pub fn accounts(root: &Path) -> Vec<Value> {
             for (sid, u) in users.entries() {
                 let Ok(id64) = sid.parse::<u64>() else { continue };
                 let account_id = (id64.wrapping_sub(STEAMID64_BASE)) as u32;
+                // Games-only scope: just enough to know whose library this is.
+                // No login names, profile links or account settings are exposed.
                 out.push(json!({
                     "steamid64": sid,
                     "account_id": account_id,
-                    "account_name": u.str("AccountName"),
                     "persona_name": u.str("PersonaName"),
                     "signed_in_now": active == Some(account_id),
-                    "auto_login": u.str("AutoLogin") == Some("1"),
-                    "offline_mode": u.str("WantsOfflineMode") == Some("1"),
                     "last_login": u.u64("timestamp").map(fmt_unix),
-                    "profile_url": format!("https://steamcommunity.com/profiles/{sid}"),
                 }));
             }
         }

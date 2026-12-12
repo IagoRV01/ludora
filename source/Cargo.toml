@@ -1,12 +1,12 @@
 [package]
-name = "steamai"
+name = "ludora"
 version = "0.1.0"
 edition = "2021"
-description = "Steam for AI agents: your local Steam library as a JSON CLI, MCP server and HTTP API"
+description = "Ludora: your local PC game library as an MCP server, HTTP API and JSON CLI for AI agents"
 license = "MIT"
 
 [[bin]]
-name = "steamai"
+name = "ludora"
 path = "src/main.rs"
 
 [dependencies]

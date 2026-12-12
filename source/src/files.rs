@@ -8,11 +8,11 @@ use serde_json::{json, Map, Value};
 use std::path::{Component, Path, PathBuf};
 
 pub fn data_dir() -> PathBuf {
-    if let Ok(p) = std::env::var("STEAMAI_HOME") {
+    if let Ok(p) = std::env::var("LUDORA_HOME") {
         return PathBuf::from(p);
     }
     let exe = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf()));
-    exe.unwrap_or_else(|| PathBuf::from(".")).join("steamai-data")
+    exe.unwrap_or_else(|| PathBuf::from(".")).join("ludora-data")
 }
 
 /// Lexically normalize `rel` under `base`, refusing anything that escapes it.
@@ -71,10 +71,9 @@ pub fn root_dir(appid: Option<u32>, root: &str) -> Res<PathBuf> {
     let sroot = steam::steam_root()?;
     match root {
         "data" => Ok(data_dir()),
-        "steam" => Ok(sroot),
         "sourcemods" => Ok(sroot.join("steamapps").join("sourcemods")),
-        _ => {
-            let appid = appid.ok_or("appid is required for this root")?;
+        "install" | "" | "workshop" | "userdata" | "cloud" => {
+            let appid = appid.ok_or("app is required for this root")?;
             match root {
                 "install" | "" => {
                     let app = steam::installed_apps(&sroot)
@@ -96,9 +95,10 @@ pub fn root_dir(appid: Option<u32>, root: &str) -> Res<PathBuf> {
                     let acc = steam::current_account(&sroot).ok_or("no Steam account found")?;
                     Ok(steam::userdata_dir(&sroot, acc).join(appid.to_string()))
                 }
-                other => Err(format!("unknown root '{other}' (install, workshop, userdata, sourcemods, steam, data)")),
+                _ => unreachable!(),
             }
         }
+        other => Err(format!("unknown root '{other}' (install, workshop, userdata, sourcemods, data). Account and client files are out of scope.")),
     }
 }
 
@@ -235,7 +235,7 @@ fn save_index(appid: Option<u32>, idx: &Map<String, Value>) -> Res<()> {
     std::fs::write(r.join("index.json"), serde_json::to_vec_pretty(idx).unwrap()).map_err(|e| e.to_string())
 }
 
-/// Record the original state of `target` before the first change made through steamai.
+/// Record the original state of `target` before the first change made through ludora.
 fn remember_original(appid: Option<u32>, root: &str, base: &Path, target: &Path) -> Res<&'static str> {
     if root == "data" {
         return Ok("not tracked (data folder)");

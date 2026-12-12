@@ -1,4 +1,4 @@
-//! steamai settings, stored next to the executable in steamai-data/config.json.
+//! ludora settings, stored next to the executable in ludora-data/config.json.
 
 use crate::files::data_dir;
 use serde_json::{json, Value};

@@ -10,7 +10,7 @@ use std::net::{TcpListener, TcpStream};
 
 pub fn serve(port: u16) -> std::io::Result<()> {
     let listener = TcpListener::bind(("127.0.0.1", port))?;
-    eprintln!("steamai HTTP API on http://127.0.0.1:{port}  (GET /tools, POST /call/<tool>)");
+    eprintln!("ludora HTTP API on http://127.0.0.1:{port}  (GET /tools, POST /call/<tool>)");
     for stream in listener.incoming().flatten() {
         std::thread::spawn(move || {
             let _ = handle(stream);
@@ -94,7 +94,7 @@ fn handle(mut stream: TcpStream) -> std::io::Result<()> {
             Err(e) => (400, json!({"error": e})),
         }
     } else {
-        (200, json!({"service": "steamai", "usage": "GET /tools  |  POST /call/<tool> with JSON arguments  |  GET /call/<tool>?app=550"}))
+        (200, json!({"service": "ludora", "usage": "GET /tools  |  POST /call/<tool> with JSON arguments  |  GET /call/<tool>?app=550"}))
     };
     let text = serde_json::to_string_pretty(&payload).unwrap();
     let reason = if status == 200 { "OK" } else if status == 403 { "Forbidden" } else { "Bad Request" };
