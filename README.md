@@ -43,6 +43,11 @@ If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` st
 
 Counter-Strike 2 mods are always tested through the **Ludora mod menu** (`target/ludora-menu.exe`). It starts automatically when CS2 is opened for mod testing (from a test instance or with `-tools`), and **INS** shows or hides it from anywhere, even with the game in front. Its **×** button (or «Cerrar Ludora menu») closes it completely. Only one copy ever runs: a new one replaces the old one cleanly, and it also exits by itself when CS2 closes. An experimental mode draws the menu inside the game (`--ingame`, a floating `point_worldtext` panel), but CS2 does not show it reliably yet.
 
+It also has **weapon skins**: choose a weapon (AK-47, M4A4, M4A1-S, AWP, Desert Eagle, USP-S, Glock-18 and 9 more) and a skin, and press «Aplicar skin». You get the weapon in your hand with the skin, inside the test instance only. Skins come from Ludora's colour presets, from local skin folders (a `skin.json` + a UV texture) and from downloaded Workshop items, yours or other people's: `workshop_download` fetches any item and `workshop_upload` shares yours as a private item. `weapon_skin_template` exports a weapon's texture layout so an AI or a person can paint a skin.
+
+![Weapon skins in the menu](docs/examples/13_menu_skins.png)
+![AWP with the Ludora Neon skin in CS2](docs/examples/14_cs2_awp_skin.png)
+
 ### Details
 
 In Counter-Strike 2, press **INS during a match** and the Ludora menu opens **inside the game**. CS2 draws it as HUD text, nothing is injected into the game, and you move with the arrows, apply with Enter and close with INS. `target/ludora-menu.exe` runs it in the background; opening a CS2 test instance starts it automatically. Under the hood the INS key is bound to a console message that Ludora reads, and the arrows are bound only while the menu is open. With `--window` it runs instead as the external native window (Rust + GPU, its own widgets) that INS toggles from anywhere. It lists the mods installed for the game (CS2: every model in your local addons, plus Ludora's `.cfg` files) so you can try them one by one. Choosing a model makes you wear it right away (CT and T default agents), installed only in a test instance of CS2, which the menu creates and opens for you. It also has camera controls (first/third person, distance, height, angle, front view) and match controls (bots, warm-up, noclip, restart), and a button that opens CS2 in test mode (Workshop Tools, `-insecure`, the mod's addon). It talks to the game through CS2's local tools console and shows what the game answers. Agents get the same console with the `game_console` tool.
@@ -53,7 +58,7 @@ In Counter-Strike 2, press **INS during a match** and the Ludora menu opens **in
 
 [docs/examples](docs/examples/README.md) has real captures of an AI turning Puro from *Changed* into a Counter-Strike 2 player model with a third-person camera, using Ludora step by step.
 
-## Tools (38)
+## Tools (40)
 
 | Area | Tools |
 |---|---|

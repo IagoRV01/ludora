@@ -140,6 +140,37 @@ pub fn upload(root: &Path, req: UploadReq) -> Res<Value> {
     Ok(v)
 }
 
+/// Download (install) a Workshop item through the signed-in Steam client (ISteamUGC::DownloadItem).
+/// Works for public items and for the user's own private ones. The files land in
+/// <library>/steamapps/workshop/content/<appid>/<id>/.
+pub fn download(root: &Path, appid: u32, item: u64) -> Res<Value> {
+    if actions::steam_running().is_none() {
+        return Err("the Steam client is not running".into());
+    }
+    let dll = find_steam_api(root, appid).ok_or("no steam_api64.dll found in any installed game")?;
+    let job = json!({"op": "download", "dll": dll, "appid": appid, "item_id": item});
+    let job_file = files::data_dir().join("workshop_job.json");
+    std::fs::create_dir_all(files::data_dir()).map_err(|e| e.to_string())?;
+    std::fs::write(&job_file, serde_json::to_vec(&job).unwrap()).map_err(|e| e.to_string())?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let out = std::process::Command::new(exe)
+        .arg("__workshop_worker")
+        .arg(&job_file)
+        .env("SteamAppId", appid.to_string())
+        .env("SteamGameId", appid.to_string())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&job_file);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().rev().find(|l| l.trim_start().starts_with('{')).unwrap_or("");
+    let v: Value = serde_json::from_str(line).map_err(|_| format!("worker failed: {}", text.trim()))?;
+    if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
+        return Err(e.to_string());
+    }
+    Ok(v)
+}
+
 // ---------------------------------------------------------------- worker (child process)
 
 #[repr(C)]
@@ -258,6 +289,42 @@ fn worker_inner(job_file: &str) -> Res<Value> {
             }
         };
 
+        if job["op"].as_str() == Some("download") {
+            let item = job["item_id"].as_u64().ok_or("no item id")?;
+            let dl = sym!("SteamAPI_ISteamUGC_DownloadItem", unsafe extern "C" fn(*mut c_void, u64, bool) -> bool);
+            let state = sym!("SteamAPI_ISteamUGC_GetItemState", unsafe extern "C" fn(*mut c_void, u64) -> u32);
+            let info = sym!("SteamAPI_ISteamUGC_GetItemInstallInfo", unsafe extern "C" fn(*mut c_void, u64, *mut u64, *mut c_char, u32, *mut u32) -> bool);
+            if !dl(ugc, item, true) {
+                return Err(format!("Steam refused to download item {item} (wrong id, hidden item or not a Workshop item of app {appid})"));
+            }
+            let t0 = Instant::now();
+            loop {
+                run_callbacks();
+                let st = state(ugc, item);
+                // k_EItemStateInstalled = 4, NeedsUpdate = 8, Downloading = 16, DownloadPending = 32
+                if st & 4 != 0 && st & (8 | 16 | 32) == 0 {
+                    break;
+                }
+                if t0.elapsed() > Duration::from_secs(600) {
+                    return Err(format!("download of {item} timed out (state {st})"));
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            let mut size = 0u64;
+            let mut ts = 0u32;
+            let mut buf = vec![0 as c_char; 1024];
+            let ok = info(ugc, item, &mut size, buf.as_mut_ptr(), 1024, &mut ts);
+            let folder = std::ffi::CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned();
+            if let Some(s) = shutdown {
+                s();
+            }
+            if !ok {
+                return Err("downloaded, but Steam reported no install folder".into());
+            }
+            let files: Vec<String> = std::fs::read_dir(&folder).map(|rd| rd.flatten().take(30).map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+            return Ok(json!({"downloaded": true, "item_id": item.to_string(), "folder": folder, "size": crate::steam::human_size(size), "files": files,
+                             "note": "Ludora's CS2 mod menu lists skins found in downloaded Workshop items (folders with a skin.json)."}));
+        }
         if job["dry_run"].as_bool() == Some(true) {
             if let Some(s) = shutdown {
                 s();

@@ -166,6 +166,15 @@ Save a mod to the Steam Workshop so it is never lost (e.g. if the PC is turned o
 | item_id | string |  | existing Workshop item id to update |
 | dry_run | boolean | False |  |
 
+## `workshop_download`
+
+Download a Steam Workshop item (yours, including private ones, or anyone's public item) through the signed-in Steam client, into steamapps/workshop/content/<app>/<id>/. Use it to try other people's or your own uploaded mods and skins (the CS2 mod menu picks up folders with a skin.json).
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| item_id **required** | string/integer |  |  |
+
 ## `workshop_my_uploads`
 
 Workshop items uploaded through Ludora (id, title, visibility, url) so an agent can find and update its earlier work.
@@ -173,6 +182,14 @@ Workshop items uploaded through Ludora (id, title, visibility, url) so an agent 
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+
+## `weapon_skin_template`
+
+Counter-Strike 2: export the stock colour texture (UV layout PNG) of a weapon so you can paint a skin. Save your PNG with a skin.json ({"name", "weapon", "color": "color.png"} or {"tint": [r,g,b]}) in ludora-data/skins/<name>/ (files_write root=data) and the person can try it from the Ludora mod menu (Skins de armas); upload the folder with workshop_upload (private) to share it. Weapon keys: ak47, m4a4, m4a1_silencer, awp, deagle, usp_silencer, glock, p250, famas, galilar, aug, sg556, ssg08, mac10, mp9, p90.
+
+| arg | type | default | description |
+|---|---|---|---|
+| weapon **required** | string |  |  |
 
 ## `game_console`
 

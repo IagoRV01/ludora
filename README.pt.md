@@ -43,6 +43,11 @@ Se o PC desligar, o trabalho de um agente não deveria se perder. `workshop_uplo
 
 Os mods de Counter-Strike 2 são sempre testados pelo **menu de mods do Ludora** (`target/ludora-menu.exe`). Ele abre sozinho quando o CS2 é aberto para testar mods (a partir de uma instância de teste ou com `-tools`), e o **INS** mostra ou esconde o menu de qualquer lugar, mesmo com o jogo na frente. O botão **×** (ou «Cerrar Ludora menu») fecha tudo. Nunca roda mais de uma cópia: uma nova substitui a anterior de forma limpa, e ele também fecha sozinho quando o CS2 fecha. Existe um modo experimental que desenha o menu dentro do jogo (`--ingame`, um painel `point_worldtext` flutuante), mas o CS2 ainda não o mostra de forma confiável.
 
+Ele também tem **skins de armas**: você escolhe uma arma (AK-47, M4A4, M4A1-S, AWP, Desert Eagle, USP-S, Glock-18 e mais 9) e uma skin, e aperta «Aplicar skin». A arma aparece na sua mão com essa skin, só dentro da instância de teste. As skins vêm das cores do Ludora, de pastas locais (um `skin.json` e uma textura) e de itens da Workshop baixados, seus ou de outras pessoas: `workshop_download` baixa qualquer item e `workshop_upload` envia os seus como privados. `weapon_skin_template` exporta o molde de textura de uma arma para uma IA ou uma pessoa pintar uma skin.
+
+![Skins de armas no menu](docs/examples/13_menu_skins.png)
+![AWP com a skin Ludora Neon no CS2](docs/examples/14_cs2_awp_skin.png)
+
 ### Detalhes
 
 No Counter-Strike 2, aperte **INS no meio da partida** e o menu do Ludora abre **dentro do jogo**. Quem desenha é o próprio CS2, como texto do HUD, sem injetar nada, e você navega com as setas, aplica com Enter e fecha com INS. `target/ludora-menu.exe` faz isso funcionar em segundo plano; ao abrir uma instância de teste do CS2 ele inicia sozinho. Por baixo, a tecla INS fica ligada a uma mensagem de console que o Ludora lê, e as setas só ficam ligadas enquanto o menu está aberto. Com `--window` ele funciona como a janela nativa externa (Rust + GPU, com elementos próprios) que o INS abre de qualquer lugar. Ele lista os mods instalados do jogo (no CS2: cada modelo dos seus addons locais e os `.cfg` do Ludora) para testar um por um. Ao escolher um modelo você já fica com ele (nos agentes padrão de CT e T). Ele é instalado só numa instância de teste do CS2, que o menu cria e abre para você. Também tem controles de câmera (primeira/terceira pessoa, distância, altura, ângulo, vista de frente) e de partida (bots, aquecimento, noclip, reiniciar), e um botão que abre o CS2 em modo de testes (Workshop Tools, `-insecure` e o addon do mod). Ele conversa com o jogo pelo console local do modo ferramentas e mostra o que o jogo responde. Os agentes têm o mesmo console com a ferramenta `game_console`.
@@ -53,7 +58,7 @@ No Counter-Strike 2, aperte **INS no meio da partida** e o menu do Ludora abre *
 
 Em [docs/examples](docs/examples/README.pt.md) há capturas reais de uma IA transformando o Puro de *Changed* em um modelo de jogador do Counter-Strike 2, com câmera em terceira pessoa, usando o Ludora passo a passo.
 
-## Ferramentas (38)
+## Ferramentas (40)
 
 | Área | Ferramentas |
 |---|---|

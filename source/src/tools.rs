@@ -109,9 +109,15 @@ pub fn catalogue() -> Vec<Tool> {
                 "visibility": {"type": "string", "enum": ["private"], "default": "private", "description": "always private"},
                 "item_id": {"type": "string", "description": "existing Workshop item id to update"},
                 "dry_run": {"type": "boolean", "default": false}}}) },
+        Tool { name: "workshop_download", writes: false,
+            description: "Download a Steam Workshop item (yours, including private ones, or anyone's public item) through the signed-in Steam client, into steamapps/workshop/content/<app>/<id>/. Use it to try other people's or your own uploaded mods and skins (the CS2 mod menu picks up folders with a skin.json).",
+            schema: json!({"type": "object", "required": ["app", "item_id"], "properties": {"app": app_prop(), "item_id": {"type": ["string", "integer"]}}}) },
         Tool { name: "workshop_my_uploads", writes: false,
             description: "Workshop items uploaded through Ludora (id, title, visibility, url) so an agent can find and update its earlier work.",
             schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
+        Tool { name: "weapon_skin_template", writes: false,
+            description: "Counter-Strike 2: export the stock colour texture (UV layout PNG) of a weapon so you can paint a skin. Save your PNG with a skin.json ({\"name\", \"weapon\", \"color\": \"color.png\"} or {\"tint\": [r,g,b]}) in ludora-data/skins/<name>/ (files_write root=data) and the person can try it from the Ludora mod menu (Skins de armas); upload the folder with workshop_upload (private) to share it. Weapon keys: ak47, m4a4, m4a1_silencer, awp, deagle, usp_silencer, glock, p250, famas, galilar, aug, sg556, ssg08, mac10, mp9, p90.",
+            schema: json!({"type": "object", "required": ["weapon"], "properties": {"weapon": {"type": "string"}}}) },
         Tool { name: "game_console", writes: false,
             description: "Send console commands to a running Source 2 game started in tools mode (CS2: -tools) and return what the console printed: test a mod live (setmodel, thirdperson, map, exec...), read errors, check cvars. Local socket 127.0.0.1:29000 (VConsole).",
             schema: json!({"type": "object", "required": ["commands"], "properties": {
@@ -349,7 +355,17 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
                 dry_run: b(a, "dry_run", false),
             })
         }
+        "workshop_download" => crate::workshop::download(&root, app(&root, a)?, a.get("item_id").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).ok_or("missing 'item_id'")?),
         "workshop_my_uploads" => Ok(crate::workshop::my_uploads(opt_app(&root, a)?)),
+        "weapon_skin_template" => {
+            let menu = std::env::current_exe().map_err(|e| e.to_string())?.parent().map(|d| d.join("ludora-menu.exe")).filter(|p| p.is_file()).ok_or("ludora-menu.exe not found next to ludora.exe")?;
+            let o = std::process::Command::new(menu).args(["--skin-template", s(a, "weapon").ok_or("missing 'weapon'")?]).output().map_err(|e| e.to_string())?;
+            let v: Value = serde_json::from_slice(&o.stdout).map_err(|_| String::from_utf8_lossy(&o.stdout).to_string())?;
+            if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
+                return Err(e.to_string());
+            }
+            Ok(v)
+        }
         "game_console" => {
             let cmds: Vec<String> = match a.get("commands") {
                 Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),

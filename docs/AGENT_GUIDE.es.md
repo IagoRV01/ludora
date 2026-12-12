@@ -26,6 +26,7 @@ Alcance: **solo juegos**. Biblioteca, explorar la tienda, recomendaciones, abrir
 7. Deshacerlo todo: `mod_restore app=550`.
 
 ## Reglas
+- Skins de CS2: `weapon_skin_template weapon=ak47` da la textura con el mapa UV para pintar; guarda `color.png` + `skin.json` en `ludora-data/skins/<nombre>/` (files_write root=data) y la persona la prueba en el menú de mods (Skins de armas). Compártela con `workshop_upload` (privado); descarga las tuyas o las de otros con `workshop_download`.
 - Para mods arriesgados, usa una instancia de pruebas: `test_instance_create app=<id>` (copia con hardlinks, segundos, sin ocupar disco), instala en ella con `files_write root=instance`, ábrela con `test_instance_launch` y bórrala al acabar. La instalación real nunca cambia.
 - Probar en directo: abre CS2 con `-tools -insecure -addon <addon>` (launch_game mode=direct) y luego `game_console commands=["sv_cheats 1","setmodel models/x/x.vmdl","thirdperson"]` devuelve lo que imprimió la consola. La persona puede hacer lo mismo con el menú de Ludora (INS).
 - Guarda tu trabajo: `workshop_upload app=<id> content_dir=<carpeta> title=...` lo guarda en la Workshop como objeto privado (nunca público; lo publica la persona). Actualízalo después con el `item_id` de `workshop_my_uploads`.

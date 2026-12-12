@@ -172,7 +172,7 @@ fn main() {
                 }
             }
             // bare words fill the first required/likely parameters in order
-            let order = ["app", "action", "term", "path", "regex", "vpk", "key", "value"];
+            let order = ["app", "weapon", "action", "term", "path", "regex", "vpk", "key", "value"];
             let free: Vec<&str> = order.iter().copied().filter(|k| props.contains_key(*k) && !m.contains_key(*k)).collect();
             let mut slots = free.into_iter();
             for p in positional {

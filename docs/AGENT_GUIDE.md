@@ -26,6 +26,7 @@ Scope: **games only**. Library, store discovery, recommendations, launching and 
 7. Undo everything: `mod_restore app=550`.
 
 ## Rules
+- CS2 skins: `weapon_skin_template weapon=ak47` gives the UV texture to paint; save `color.png` + `skin.json` in `ludora-data/skins/<name>/` (files_write root=data) and the person tries it in the mod menu (Skins de armas). Share with `workshop_upload` (private); fetch yours or others' with `workshop_download`.
 - Prefer a test instance for risky mods: `test_instance_create app=<id>` (hardlink copy, seconds, no disk), install into it with `files_write root=instance`, run it with `test_instance_launch`, delete it when done. The real install never changes.
 - Test live: start CS2 with `-tools -insecure -addon <addon>` (launch_game mode=direct), then `game_console commands=["sv_cheats 1","setmodel models/x/x.vmdl","thirdperson"]` returns what the console printed. The human can do the same with the Ludora menu (INS).
 - Save your work: `workshop_upload app=<id> content_dir=<folder> title=...` stores it on the Workshop as a private item (never public; the human publishes it). Update it later with `item_id` from `workshop_my_uploads`.

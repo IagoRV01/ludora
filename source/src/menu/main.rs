@@ -12,6 +12,9 @@ mod steam;
 #[path = "../vconsole.rs"]
 mod vconsole;
 mod gfx;
+#[path = "../vpk.rs"]
+mod vpk;
+mod skins;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -116,7 +119,10 @@ fn wear_model(cs2: &Path, inst: &Path, addon: &str, model: &str) -> Result<Vec<S
                 return Err(format!("the model did not compile ({})", String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("")));
             }
         }
-        let dest = inst.join("game").join("csgo").join(format!("{slot}.vmdl_c"));
+        // CS2 reads the override from the TEST INSTANCE's addon folder (verified); loose copies in
+        // game/csgo from older builds are removed so they can't shadow anything
+        let _ = std::fs::remove_file(inst.join("game").join("csgo").join(format!("{slot}.vmdl_c")));
+        let dest = inst.join("game").join("csgo_addons").join(addon).join(format!("{slot}.vmdl_c"));
         std::fs::create_dir_all(dest.parent().unwrap()).map_err(|e| e.to_string())?;
         let _ = std::fs::remove_file(&dest); // never write through a hardlink
         std::fs::copy(&out, &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
@@ -125,12 +131,23 @@ fn wear_model(cs2: &Path, inst: &Path, addon: &str, model: &str) -> Result<Vec<S
     Ok(cmds)
 }
 
-/// Remove worn models from the instance (base agents live in the VPK, so loose files are ours).
+/// Remove worn models from the instance: the overrides in every addon folder of the instance
+/// (that is the copy CS2 uses) and any loose copy; reloading then brings the stock agents back.
 fn unwear(inst: &Path) -> Vec<String> {
     let mut cmds = Vec::new();
+    let mut places = vec![inst.join("game").join("csgo")];
+    if let Ok(rd) = std::fs::read_dir(inst.join("game").join("csgo_addons")) {
+        places.extend(rd.flatten().map(|e| e.path()));
+    }
     for slot in AGENT_SLOTS {
-        let dest = inst.join("game").join("csgo").join(format!("{slot}.vmdl_c"));
-        if dest.is_file() && std::fs::remove_file(&dest).is_ok() {
+        let mut removed = false;
+        for base in &places {
+            let f = base.join(format!("{slot}.vmdl_c"));
+            if f.is_file() && std::fs::remove_file(&f).is_ok() {
+                removed = true;
+            }
+        }
+        if removed {
             cmds.push(format!("reload_model {slot}.vmdl"));
         }
     }
@@ -384,6 +401,11 @@ enum Act {
     Launch(Option<String>),
     Instance { appid: u32, name: String, game: String },
     Reset,
+    WeaponSel,
+    SkinSel,
+    ApplySkin,
+    GiveWeapon,
+    RemoveSkin,
     Refresh,
     Hide,
     Quit,
@@ -469,11 +491,18 @@ struct App {
     ingame: bool,
     game_open: bool,
     last_game_draw: Instant,
+    skins: Vec<skins::Skin>,
+    weapon_idx: usize,
+    skin_idx: usize,
+    skin_serial: u32,
 }
 
 impl App {
     fn rebuild(&mut self) {
         let st = self.shared.lock().unwrap().clone();
+        if let Some(cs2) = &st.cs2_dir {
+            self.skins = skins::discover(cs2, &data_dir());
+        }
         let mut v = vec![header("MODS")];
         if let Some(cs2) = &st.cs2_dir {
             let (models, cfgs) = discover(cs2);
@@ -485,13 +514,19 @@ impl App {
                 let d = if active { format!("Ponerte este modelo · {path}") } else { "Se prueba en la instancia de pruebas de CS2 (Enter para abrirla)".to_string() };
                 v.push(item(&pretty(&path), &d, Act::Model { addon, path }));
             }
-            v.push(item("Quitar mod", "Volver al agente normal (reinicia la ronda)", Act::Reset));
+            v.push(item("Quitar mod", "Vuelves a tu agente normal al momento", Act::Reset));
             for c in cfgs {
                 v.push(item(&format!("Config: {}", c.trim_start_matches("ludora_")), &format!("exec {c}"), Act::Exec(c)));
             }
         } else {
             v.push(Item { label: "Counter-Strike 2 no está instalado".into(), detail: String::new(), act: Some(Act::Refresh) });
         }
+        v.push(header("SKINS DE ARMAS"));
+        v.push(item("Arma", "← → para elegir el arma", Act::WeaponSel));
+        v.push(item("Skin", "← → colores de Ludora, skins locales y de la Workshop", Act::SkinSel));
+        v.push(item("Aplicar skin", "La pone en la instancia de pruebas y te da el arma", Act::ApplySkin));
+        v.push(item("Darme el arma", "give del arma elegida", Act::GiveWeapon));
+        v.push(item("Quitar skin", "Vuelve la skin normal del arma elegida", Act::RemoveSkin));
         v.push(header("CÁMARA"));
         v.push(item("Tercera persona", "Verte desde fuera", Act::Cmds(vec!["sv_cheats 1".into(), "thirdperson".into()])));
         v.push(item("Primera persona", "Volver a la vista normal", Act::Cmds(vec!["firstperson".into()])));
@@ -702,6 +737,50 @@ impl App {
                 }
             }
             Act::Dist | Act::Pitch | Act::Yaw => self.adjust(idx, 0),
+            Act::WeaponSel | Act::SkinSel => self.adjust(idx, 1),
+            Act::GiveWeapon => {
+                let w = &skins::WEAPONS[self.weapon_idx];
+                if self.send(vec!["sv_cheats 1".into(), format!("give {}", w.give)]) {
+                    self.note(format!("Te he dado {}.", w.label));
+                }
+            }
+            Act::ApplySkin | Act::RemoveSkin => {
+                let st = self.shared.lock().unwrap().clone();
+                let Some(inst) = instance_of(&st).filter(|_| st.tools_mode) else {
+                    return self.open_mod_instance(None, idx);
+                };
+                let cs2 = st.cs2_dir.clone().unwrap_or_default();
+                let addon = st.addon.clone().or_else(|| discover(&cs2).0.first().map(|m| m.0.clone())).unwrap_or_else(|| "ludora".into());
+                let w = &skins::WEAPONS[self.weapon_idx];
+                if matches!(act, Act::RemoveSkin) {
+                    let cmds = skins::remove(&inst, &addon, w);
+                    if cmds.is_empty() {
+                        self.note(format!("{} ya tiene su skin normal.", w.label));
+                    } else if self.send(cmds) {
+                        self.note(format!("Skin quitada: {} vuelve a la normal.", w.label));
+                    }
+                    return;
+                }
+                let list = skins::for_weapon(&self.skins, w.key);
+                let Some(skin) = list.get(self.skin_idx.min(list.len().saturating_sub(1))).map(|s| (*s).clone()) else { return };
+                self.skin_serial += 1;
+                let serial = self.skin_serial;
+                self.note(format!("Preparando {} {}… (la primera vez de cada arma tarda unos segundos)", w.label, skin.name));
+                let (shared, tx) = (self.shared.clone(), self.tx.clone());
+                let widx = self.weapon_idx;
+                std::thread::spawn(move || {
+                    let w = &skins::WEAPONS[widx];
+                    let msg = match skins::apply(&cs2, &inst, &addon, w, &skin, serial) {
+                        Ok(cmds) => {
+                            let _ = tx.send(cmds);
+                            format!("{} con skin {} lista: ya la tienes en la mano.", w.label, skin.name)
+                        }
+                        Err(e) => format!("No pude aplicar la skin: {e}"),
+                    };
+                    mlog(&msg);
+                    shared.lock().unwrap().async_note = Some(msg);
+                });
+            }
             Act::Front => {
                 self.yaw = 180;
                 self.send(vec!["sv_cheats 1".into(), "thirdperson".into(), "cam_idealyaw 180".into()]);
@@ -737,6 +816,20 @@ impl App {
     }
 
     fn adjust(&mut self, idx: usize, dir: i32) {
+        match self.items[idx].act {
+            Some(Act::WeaponSel) => {
+                let n = skins::WEAPONS.len() as i32;
+                self.weapon_idx = ((self.weapon_idx as i32 + dir + n) % n) as usize;
+                self.skin_idx = 0;
+                return;
+            }
+            Some(Act::SkinSel) => {
+                let n = skins::for_weapon(&self.skins, skins::WEAPONS[self.weapon_idx].key).len().max(1) as i32;
+                self.skin_idx = ((self.skin_idx as i32 + dir + n) % n) as usize;
+                return;
+            }
+            _ => {}
+        }
         let cmd = match self.items[idx].act {
             Some(Act::Dist) => {
                 self.dist = (self.dist + dir * 15).clamp(30, 400);
@@ -760,6 +853,17 @@ impl App {
             Some(Act::Dist) => Some(self.dist.to_string()),
             Some(Act::Pitch) => Some(format!("{}°", self.pitch)),
             Some(Act::Yaw) => Some(format!("{}°", if self.yaw > 180 { self.yaw - 360 } else { self.yaw })),
+            Some(Act::WeaponSel) => Some(skins::WEAPONS[self.weapon_idx].label.to_string()),
+            Some(Act::SkinSel) => {
+                let list = skins::for_weapon(&self.skins, skins::WEAPONS[self.weapon_idx].key);
+                list.get(self.skin_idx.min(list.len().saturating_sub(1))).map(|s| {
+                    let mut t = format!("{} ({})", s.name, s.source);
+                    if t.chars().count() > 24 {
+                        t = t.chars().take(23).collect::<String>() + "…";
+                    }
+                    t
+                })
+            }
             _ => None,
         }
     }
@@ -1339,6 +1443,50 @@ fn relay(shared: Arc<Mutex<GameState>>, tx: Sender<Vec<String>>) {
 fn main() {
     // --wear <addon> <models/x/x.vmdl> | --unwear : the menu's model action from the command line
     let argv: Vec<String> = std::env::args().collect();
+    // --skin-template <weapon key> : export the weapon's UV colour texture for painting a skin
+    if let Some(i) = argv.iter().position(|a| a == "--skin-template") {
+        let cs2 = find_cs2().unwrap_or_default();
+        let key = argv.get(i + 1).cloned().unwrap_or_default();
+        let addon = argv.get(i + 2).cloned().unwrap_or_else(|| "puro".into());
+        let r = match skins::WEAPONS.iter().find(|w| w.key == key) {
+            None => Err(format!("unknown weapon '{key}' (keys: {})", skins::WEAPONS.iter().map(|w| w.key).collect::<Vec<_>>().join(", "))),
+            Some(w) => skins::template(&cs2, &addon, w, &data_dir().join("skins").join("_templates")),
+        };
+        match r {
+            Ok(p) => println!("{}", serde_json::json!({"template": p, "how_to": "paint over this PNG (same size and UV layout), save it next to a skin.json like {\"name\": \"My skin\", \"weapon\": \"KEY\", \"color\": \"color.png\"} in ludora-data/skins/<name>/ (or upload that folder with workshop_upload); the Ludora mod menu lists it under Skin".replace("KEY", &key)})),
+            Err(e) => println!("{}", serde_json::json!({"error": e})),
+        }
+        return;
+    }
+    // --skin <weapon key> <skin name> | --unskin <weapon key> : the menu's skin actions from the command line
+    if let Some(i) = argv.iter().position(|a| a == "--skin" || a == "--unskin") {
+        let mut st = GameState { cs2_dir: find_cs2(), ..Default::default() };
+        scan_process(&mut st);
+        let cs2 = st.cs2_dir.clone().unwrap_or_default();
+        let addon = st.addon.clone().unwrap_or_else(|| "puro".into());
+        let key = argv.get(i + 1).cloned().unwrap_or_default();
+        let r = match (instance_of(&st), skins::WEAPONS.iter().find(|w| w.key == key)) {
+            (None, _) => Err("CS2 is not running from a Ludora test instance".to_string()),
+            (_, None) => Err(format!("unknown weapon '{key}'")),
+            (Some(inst), Some(w)) if argv[i] == "--unskin" => Ok(skins::remove(&inst, &addon, w)),
+            (Some(inst), Some(w)) => {
+                let name = argv.get(i + 2).cloned().unwrap_or_else(|| "Rojo".into());
+                let all = skins::discover(&cs2, &data_dir());
+                match all.iter().find(|s| s.name.eq_ignore_ascii_case(&name)) {
+                    Some(skin) => skins::apply(&cs2, &inst, &addon, w, skin, (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 1000000) as u32),
+                    None => Err(format!("no skin named '{name}'")),
+                }
+            }
+        };
+        match r {
+            Ok(cmds) => {
+                let out = vconsole::run(vconsole::DEFAULT_PORT, &cmds, 2500);
+                println!("{}", serde_json::json!({"commands": cmds, "console": out.map(|o| o.len()).map_err(|e| e.to_string())}));
+            }
+            Err(e) => println!("{}", serde_json::json!({"error": e})),
+        }
+        return;
+    }
     if let Some(i) = argv.iter().position(|a| a == "--wear" || a == "--unwear") {
         let mut st = GameState { cs2_dir: find_cs2(), ..Default::default() };
         scan_process(&mut st);
@@ -1402,6 +1550,11 @@ fn main() {
         ingame: std::env::args().any(|a| a == "--ingame"),
         game_open: false,
         last_game_draw: Instant::now(),
+        skins: Vec::new(),
+        weapon_idx: 0,
+        skin_idx: 0,
+        // unique per session: CS2 caches materials by name
+        skin_serial: (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 100000) as u32 * 10,
     };
     if app.ingame {
         app.visible = false; // no external window: the menu lives inside the game
