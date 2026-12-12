@@ -173,6 +173,8 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
     let mut con: Option<vconsole::VConsole> = None;
     let mut last_scan = Instant::now() - Duration::from_secs(10);
     let mut reapply_at: Option<Instant> = None;
+    // never (re)connect right after another client left: CS2's console server can't take it
+    let mut connect_after = Instant::now() + Duration::from_secs(4);
     {
         shared.lock().unwrap().cs2_dir = find_cs2();
     }
@@ -195,10 +197,11 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
             if g.running_pid.is_none() {
                 con = None;
                 g.connected = false;
+                connect_after = Instant::now() + Duration::from_secs(4);
             }
             drop(g);
             last_scan = Instant::now();
-            if con.is_none() && shared.lock().unwrap().tools_mode {
+            if con.is_none() && shared.lock().unwrap().tools_mode && Instant::now() >= connect_after {
                 if let Ok(mut c) = vconsole::VConsole::connect(vconsole::DEFAULT_PORT, Duration::from_millis(300)) {
                     let backlog = c.read_lines(Duration::from_millis(500), Duration::from_millis(200));
                     let mut g = shared.lock().unwrap();
@@ -257,6 +260,7 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
             if c.closed {
                 con = None;
                 shared.lock().unwrap().connected = false;
+                connect_after = Instant::now() + Duration::from_secs(5);
             }
         } else {
             while rx.try_recv().is_ok() {}
@@ -766,6 +770,9 @@ impl App {
         // the menu keys were unbound before we opened (checked at design time); free them again
         let mut cmds: Vec<String> = Self::GAME_KEYS.iter().map(|(key, _)| format!("unbind {key}")).collect();
         cmds.push("ent_fire ludora_menu Kill".into());
+        cmds.push("ent_fire ludora_menu_wt Kill".into());
+        cmds.push("ent_fire ludora_menu_hint HideHudHint !player".into());
+        cmds.push("ent_fire ludora_menu_hint Kill".into());
         let _ = self.tx.send(cmds);
     }
 
@@ -808,6 +815,21 @@ impl App {
         while msg.len() > 360 {
             msg.pop();
         }
+        // world-space panel (point_worldtext renders in CS2; faces the camera) + HUD hint, alongside game_text
+        let wt_msg: String = {
+            let mut m = msg.clone();
+            while m.len() > 330 {
+                m.pop();
+            }
+            m
+        };
+        let _ = self.tx.send(vec![
+            "ent_fire ludora_menu_wt Kill".into(),
+            format!("ent_create point_worldtext {{\"targetname\" \"ludora_menu_wt\" \"message\" \"{wt_msg}\" \"font_size\" \"36\" \"reorient_mode\" \"1\" \"fullbright\" \"1\" \"color\" \"255 214 120 255\"}}"),
+            "ent_fire ludora_menu_hint Kill".into(),
+            format!("ent_create env_hudhint {{\"targetname\" \"ludora_menu_hint\" \"message\" \"{wt_msg}\"}}"),
+        ]);
+        let _ = self.tx.send(vec!["ent_fire ludora_menu_hint ShowHudHint !player".into()]);
         let _ = self.tx.send(vec![
             "ent_fire ludora_menu Kill".into(),
             format!("ent_create game_text {{\"targetname\" \"ludora_menu\" \"message\" \"{msg}\" \"x\" \"0.03\" \"y\" \"0.22\" \"color\" \"255 214 120\" \"holdtime\" \"1.2\" \"channel\" \"4\"}}"),

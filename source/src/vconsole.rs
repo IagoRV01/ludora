@@ -122,6 +122,11 @@ fn via_menu(commands: &[String], wait_ms: u64) -> Option<Result<Vec<String>, Str
 /// One-shot: connect, send each command, return the output that followed.
 /// The game accepts a single console client: when the Ludora menu holds it, go through the menu.
 pub fn run(port: u16, commands: &[String], wait_ms: u64) -> Result<Vec<String>, String> {
+    // CS2's console server crashes ("Cannot recover from failed socket shutdown") when clients
+    // come and go next to an existing one: if the Ludora menu is running, ONLY talk through it.
+    if let Some(r) = via_menu(commands, wait_ms) {
+        return r;
+    }
     let mut c = match VConsole::connect(port, Duration::from_millis(800)) {
         Ok(c) => c,
         Err(e) => {
