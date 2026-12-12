@@ -33,6 +33,23 @@ Everything about one game: install folder, size, build, launch configurations (e
 |---|---|---|---|
 | app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
 
+## `mod_guide`
+
+CALL THIS FIRST when asked to create or install a mod. Everything needed to mod one game: engine (local file detection cross-checked with PCGamingWiki and Wikidata), how mods work for that engine (steps, scripting language, file formats, tools with links), game-specific notes, concrete mod folders on this PC, PCGamingWiki's modding sections, launch options, config/save paths, graphics API, anti-cheat, community hubs (Workshop, Thunderstore, Nexus, ModDB) and next steps. Works for games that aren't installed or owned too. Online data is cached for 14 days.
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| refresh | boolean | False | ignore the cache and fetch online data again |
+
+## `engine_guide`
+
+Modding guide for an engine by name (RAGE, Source, Source 2, Unity, Unreal Engine 4, Creation Engine, REDengine, RE Engine, Frostbite, Godot, GameMaker, Ren'Py, ...). Without engine: lists the known engines.
+
+| arg | type | default | description |
+|---|---|---|---|
+| engine | string |  |  |
+
 ## `game_status`
 
 Quick state of one game: installed, update/download progress, running processes (pid, memory).
@@ -64,11 +81,11 @@ Terminate every process running from the game's install folder.
 
 ## `client_action`
 
-Game actions in the Steam client: install, uninstall, validate (restores original files, undoing manual mods), store_page, library_page, workshop_page, properties, backup, downloads, library, start (silent, tray only), start_visible, shutdown. Install/uninstall show a Steam confirmation dialog. Social, profile, support and account features are intentionally not available.
+Game actions in the Steam client: install, validate (restores original files, undoing manual mods), store_page, library_page, workshop_page, properties, backup, downloads, library, start (silent, tray only), start_visible, shutdown. Install shows a Steam confirmation dialog. Uninstalling games and social, profile, support and account features are intentionally not available.
 
 | arg | type | default | description |
 |---|---|---|---|
-| action **required** | string (install, uninstall, validate, store_page, library_page, workshop_page, properties, backup, downloads, library, start, start_visible, shutdown) |  |  |
+| action **required** | string (install, validate, store_page, library_page, workshop_page, properties, backup, downloads, library, start, start_visible, shutdown) |  |  |
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
 | dry_run | boolean | False |  |
 
@@ -99,7 +116,7 @@ List files inside a game's folders (sandboxed: paths cannot leave the chosen roo
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
 | path | string |  | folder relative to root |
 | depth | integer | 1 | recursion depth (1 = this folder only) |
 | pattern | string |  | glob (*.cfg, maps/*.bsp) or substring filter |
@@ -112,7 +129,7 @@ Read a file in a game's folders. Text comes back with line numbers (use start_li
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
 | path **required** | string |  |  |
 | encoding | string (auto, text, hex, base64) | auto |  |
 | start_line | integer | 1 |  |
@@ -127,7 +144,7 @@ Regex search through the text files of a game's folders (configs, scripts, gamei
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
 | path | string |  |  |
 | regex **required** | string |  |  |
 | file_glob | string |  | only files matching, e.g. *.txt or *.nut |
@@ -141,7 +158,7 @@ Create or overwrite a file in a game's folders (installing a mod, editing a conf
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
 | path **required** | string |  |  |
 | content | string |  |  |
 | content_base64 | string |  |  |
@@ -155,7 +172,7 @@ Delete one file from a game's folders (backed up first, restorable with mod_rest
 | arg | type | default | description |
 |---|---|---|---|
 | app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
-| root | string (install, workshop, userdata, sourcemods, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, data = ludora's own scratch folder (extractions, packs) |
+| root | string (install, workshop, userdata, sourcemods, steam, data) | install | Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs) |
 | path **required** | string |  |  |
 
 ## `mod_backups`

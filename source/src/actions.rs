@@ -340,6 +340,7 @@ pub fn game_info(root: &Path, appid: u32) -> Res<Value> {
         "dlc_count": dlc.len(),
         "store_url": format!("https://store.steampowered.com/app/{appid}/"),
         "has_workshop": common.and_then(|c| c["workshop_visible"].as_str()).map(|s| s == "1"),
+        "modding_hint": "call mod_guide for the full modding guide (engine cross-checked online, tools, community hubs, next steps)",
     }))
 }
 
@@ -522,7 +523,6 @@ pub fn steam_action(root: &Path, action: &str, appid: Option<u32>, dry_run: bool
     let need = || appid.ok_or(format!("action '{action}' needs an app"));
     let uri = match action {
         "install" => format!("steam://install/{}", need()?),
-        "uninstall" => format!("steam://uninstall/{}", need()?),
         "validate" | "verify" => format!("steam://validate/{}", need()?),
         "store_page" => format!("steam://store/{}", need()?),
         "library_page" => format!("steam://nav/games/details/{}", need()?),
@@ -542,7 +542,7 @@ pub fn steam_action(root: &Path, action: &str, appid: Option<u32>, dry_run: bool
             }
             return Ok(json!({"action": "shutdown", "dry_run": dry_run, "note": "Steam is closing; running games keep running but lose Steam features."}));
         }
-        other => return Err(format!("unknown or out-of-scope action '{other}'. Ludora only covers games: install, uninstall, validate, store_page, library_page, workshop_page, properties, backup, downloads, library, start, start_visible, shutdown")),
+        other => return Err(format!("unknown or out-of-scope action '{other}'. Ludora only covers games and never removes them: install, validate, store_page, library_page, workshop_page, properties, backup, downloads, library, start, start_visible, shutdown")),
     };
     let exe = steam::steam_exe(root);
     if !dry_run {
@@ -553,7 +553,7 @@ pub fn steam_action(root: &Path, action: &str, appid: Option<u32>, dry_run: bool
         "uri": uri,
         "dry_run": dry_run,
         "note": match action {
-            "install" | "uninstall" => "Steam opens a confirmation dialog: the user (or a GUI agent) must confirm it. Poll game_status / list_installed to follow progress.",
+            "install" => "Steam opens a confirmation dialog: the user (or a GUI agent) must confirm it. Poll game_status / list_installed to follow progress.",
             "validate" | "verify" => "Steam re-checks all files and restores modified/missing ones. This UNDOES manual mods in the install folder.",
             _ => "Opened in the Steam client.",
         }

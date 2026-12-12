@@ -4,6 +4,8 @@
 
 Scope: **games only**. Library, store discovery, recommendations, launching and modding. Profile, friends, chat, support, market, wallet and account settings are not available, so don't look for them.
 
+**Asked for a mod? Call `mod_guide app=<game>` first.** It tells you the engine (from local files plus PCGamingWiki and Wikidata), how mods are made for it, which tools to use, where mods go on this PC, the anti-cheat situation and next steps. It works for games that aren't installed too.
+
 1. `status`: is the client running, is someone signed in, which game is running.
 2. `list_installed` (or `list_library` for everything owned) to find a game.
 3. `game_info app=<id or name>`: install folder, launch configs, engine, and where mods go.
@@ -25,7 +27,8 @@ Scope: **games only**. Library, store discovery, recommendations, launching and 
 
 ## Rules
 - Games can be named by id or name. Ambiguous names return an error that lists the candidates.
-- File tools are sandboxed per root: `install`, `workshop`, `userdata` (this game's folder only), `sourcemods`, `data`.
+- File tools are sandboxed per root: `install`, `workshop`, `userdata` (this game's folder only), `sourcemods`, `steam` (read-only; login, profile, friends and cookie files are hidden), `data`.
+- Games cannot be uninstalled through Ludora.
 - `client_action validate` restores the game's files and wipes manual mods in the install folder.
 - `set_launch_options` only works while the client is closed. Otherwise pass `args` to `launch_game`.
 - Never modify VAC or anti-cheat games for online play. Test offline (`-insecure`, local servers).

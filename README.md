@@ -14,18 +14,32 @@ Game launchers are designed for people: windows, buttons and web views. An agent
 
 Ludora covers **games only**: your library, store discovery, recommendations, launching and modding. Profile editing, friends, chat, support tickets, the community market, wallet and account settings are **deliberately left out**. No tool can reach them. Agents also never see login names.
 
+Agents can **read** the whole Steam folder (manifests, appcache, Workshop, logs), but Ludora always hides login, session, profile, friends and cookie files, whatever path is requested. The Steam folder is read-only, and **no tool can uninstall games**.
+
 ## Your account
 
 Ludora works with the Steam client already signed in on your PC: the same account, libraries and installed games. It **never handles passwords**. If nobody is signed in, `client_action start` opens the client and you sign in once yourself, as usual. For the exact owned-games list you can add your own Web API key (`config_set webapi_key ...`). Without one, Ludora uses the client's local library cache.
 
-## Tools (28)
+## Mod guide with knowledge from the internet
+
+Ask an agent for "a mod for GTA V" and it calls `mod_guide` first. For any game, installed or not, owned or not, it returns:
+
+- **The engine**, detected from the game's files and cross-checked with **PCGamingWiki** and **Wikidata** (GTA V → RAGE, Skyrim → Creation Engine, Palworld → Unreal Engine 5, Terraria → XNA/FNA...).
+- **How mods are made for that engine**, from a built-in knowledge base of 30 engines plus notes for popular games: the steps, the scripting language, file formats, and tools with links (Script Hook V and OpenIV for RAGE, BepInEx and Harmony for Unity, UE4SS and FModel for Unreal, the Creation Kit and SKSE for Bethesda games...).
+- **What PCGamingWiki says about the game**: its modding and essential-improvement sections, the mods and tools it lists, launch options, graphics API, middleware, **anti-cheat** (BattlEye, VAC, EAC...), and config and save paths.
+- The concrete **mod folders on this PC**, community hubs (Workshop, Thunderstore, Nexus, ModDB) and **next steps** that use Ludora's own tools.
+
+Online data is cached for 14 days. `engine_guide` explains a single engine.
+
+## Tools (30)
 
 | Area | Tools |
 |---|---|
 | Overview | `status`, `list_installed`, `list_library`, `game_info`, `game_status` |
+| Mod knowledge | `mod_guide` (engine + how to mod it, using online sources), `engine_guide` |
 | Discover | `store_search` (by name, tags, price, sort), `store_browse` (top sellers, new, specials, coming soon), `recommend_games` (from your playtime, similar to a game, or by tags), `list_tags`, `store_details` |
 | Play | `launch_game` (through the client, or `direct` with a captured log), `stop_game`, `set_launch_options` |
-| Client | `client_action`: install, uninstall, validate, store/library/workshop pages, properties, downloads, start (tray), shutdown |
+| Client | `client_action`: install, validate, store/library/workshop pages, properties, downloads, start (tray), shutdown (no uninstall) |
 | Modding | `files_list/read/search/write/delete` (sandboxed to the game's folders), `mod_backups`, `mod_restore` (undo every change) |
 | Archives | `vpk_list`, `vpk_extract`, `vpk_pack` (Source VPK v1/v2, Garry's Mod .gma) |
 | Community content | `workshop_items` (downloaded Workshop items with titles), `game_logs` |
@@ -50,7 +64,7 @@ The code also finds the client on Linux and macOS, but those platforms are untes
 
 ## Safety
 
-- File tools cannot leave the selected root (the game's install, Workshop items, the game's userdata, sourcemods, or Ludora's data folder).
+- File tools cannot leave the selected root (the game's install, Workshop items, the game's userdata, sourcemods, the Steam folder read-only, or Ludora's data folder). Login, session, profile, friends and cookie files are always hidden.
 - The first time Ludora touches a file, it backs up the original. `mod_restore` puts originals back and removes files that mods added.
 - `config_set allow_writes false` turns on read-only mode.
 - The HTTP API listens on 127.0.0.1 only and rejects cross-origin browser requests.

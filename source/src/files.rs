@@ -66,11 +66,61 @@ fn normalize(p: &Path) -> PathBuf {
     out
 }
 
+// ---------------------------------------------------------------- privacy filter
+
+static STEAM_ROOT_LC: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+fn slash_lc(p: &Path) -> String {
+    p.to_string_lossy().replace('\\', "/").to_lowercase().trim_end_matches('/').to_string()
+}
+
+/// Why a path inside the Steam folder is off limits, if it is. Ludora reads game data
+/// only: login/session files, account and profile config, web caches/cookies, personal
+/// stats and connection logs are never exposed, whatever root the request uses.
+pub fn private_reason(abs: &Path) -> Option<&'static str> {
+    let root = STEAM_ROOT_LC.get_or_init(|| steam::steam_root().ok().map(|r| slash_lc(&r)));
+    let root = root.as_ref()?;
+    let p = slash_lc(abs);
+    let rel = if p == *root { "" } else { p.strip_prefix(&format!("{root}/"))? };
+    let parts: Vec<&str> = rel.split('/').collect();
+    let name = parts.last().copied().unwrap_or("");
+    if name.starts_with("ssfn") {
+        return Some("login sentry file (account security)");
+    }
+    if rel.contains("htmlcache") || rel.contains("cookies") || rel.contains("local storage") {
+        return Some("web cache / cookies (account session)");
+    }
+    match parts.first().copied().unwrap_or("") {
+        "config" => return Some("client and account config: logins, tokens, profile and friends data"),
+        "friends" => return Some("social (friends / chat) client files"),
+        "dumps" => return Some("client crash dumps (may contain session memory)"),
+        "userdata" if parts.len() >= 3 && matches!(parts[2], "config" | "7") => {
+            return Some("account / profile settings (not game data)")
+        }
+        "appcache" if parts.len() >= 2 && matches!(parts[1], "stats" | "httpcache" | "avatarcache") => {
+            return Some("personal stats or web cache (profile data)")
+        }
+        "logs" if ["connection", "webhelper", "cef", "parental", "remote_connections", "sitelicense"].iter().any(|k| name.contains(k)) => {
+            return Some("client log with account/session details")
+        }
+        _ => {}
+    }
+    None
+}
+
+fn check_private(abs: &Path) -> Res<()> {
+    match private_reason(abs) {
+        Some(r) => Err(format!("{} is private ({r}). Ludora only reads game data.", abs.display())),
+        None => Ok(()),
+    }
+}
+
 /// Base folder for (appid, root kind).
 pub fn root_dir(appid: Option<u32>, root: &str) -> Res<PathBuf> {
     let sroot = steam::steam_root()?;
     match root {
         "data" => Ok(data_dir()),
+        "steam" => Ok(sroot),
         "sourcemods" => Ok(sroot.join("steamapps").join("sourcemods")),
         "install" | "" | "workshop" | "userdata" | "cloud" => {
             let appid = appid.ok_or("app is required for this root")?;
@@ -98,19 +148,22 @@ pub fn root_dir(appid: Option<u32>, root: &str) -> Res<PathBuf> {
                 _ => unreachable!(),
             }
         }
-        other => Err(format!("unknown root '{other}' (install, workshop, userdata, sourcemods, data). Account and client files are out of scope.")),
+        other => Err(format!("unknown root '{other}' (install, workshop, userdata, sourcemods, steam, data)")),
     }
 }
 
 pub fn list(base: &Path, rel: &str, depth: usize, pattern: Option<&str>, limit: usize) -> Res<Value> {
     let dir = resolve(base, rel)?;
+    check_private(&dir)?;
     if !dir.exists() {
         return Err(format!("{} does not exist", dir.display()));
     }
+    let mut hidden = 0usize;
     let mut items = Vec::new();
     let mut total = 0usize;
     let mut total_size = 0u64;
-    for e in walkdir::WalkDir::new(&dir).min_depth(1).max_depth(depth.max(1)).sort_by_file_name().into_iter().flatten() {
+    let walker = walkdir::WalkDir::new(&dir).min_depth(1).max_depth(depth.max(1)).sort_by_file_name().into_iter();
+    for e in walker.filter_entry(|e| private_reason(e.path()).is_none()).flatten() {
         let relp = e.path().strip_prefix(base).unwrap_or(e.path()).to_string_lossy().replace('\\', "/");
         if let Some(p) = pattern {
             let name = e.file_name().to_string_lossy();
@@ -131,11 +184,14 @@ pub fn list(base: &Path, rel: &str, depth: usize, pattern: Option<&str>, limit: 
             }));
         }
     }
-    Ok(json!({"base": base, "dir": dir, "count": total, "total_file_bytes": total_size, "truncated": total > items.len(), "entries": items}))
+    hidden += std::fs::read_dir(&dir).map(|rd| rd.flatten().filter(|e| private_reason(&e.path()).is_some()).count()).unwrap_or(0);
+    Ok(json!({"base": base, "dir": dir, "count": total, "total_file_bytes": total_size, "truncated": total > items.len(),
+              "private_entries_hidden": hidden, "entries": items}))
 }
 
 pub fn read(base: &Path, rel: &str, encoding: &str, start_line: usize, max_lines: usize, tail: Option<usize>, max_bytes: usize) -> Res<Value> {
     let p = resolve(base, rel)?;
+    check_private(&p)?;
     let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     let size = bytes.len();
     let looks_binary = bytes.iter().take(8192).any(|&b| b == 0);
@@ -183,7 +239,8 @@ pub fn search(base: &Path, rel: &str, pattern: &str, file_glob: Option<&str>, ma
     let re = RegexBuilder::new(pattern).case_insensitive(ignore_case).build().map_err(|e| format!("bad regex: {e}"))?;
     let mut hits = Vec::new();
     let mut files_scanned = 0usize;
-    for e in walkdir::WalkDir::new(&dir).into_iter().flatten() {
+    check_private(&dir)?;
+    for e in walkdir::WalkDir::new(&dir).into_iter().filter_entry(|e| private_reason(e.path()).is_none()).flatten() {
         if !e.file_type().is_file() {
             continue;
         }
@@ -281,8 +338,12 @@ pub struct WriteReq<'a> {
 }
 
 pub fn write(req: WriteReq) -> Res<Value> {
+    if req.root == "steam" {
+        return Err("the steam root is read-only: write inside a game's folders (install, workshop, userdata, sourcemods) or data".into());
+    }
     let base = root_dir(req.appid, req.root)?;
     let target = resolve(&base, req.path)?;
+    check_private(&target)?;
     if target.is_dir() {
         return Err(format!("{} is a folder", target.display()));
     }
@@ -310,8 +371,12 @@ pub fn write(req: WriteReq) -> Res<Value> {
 }
 
 pub fn delete(appid: Option<u32>, root: &str, path: &str) -> Res<Value> {
+    if root == "steam" {
+        return Err("the steam root is read-only".into());
+    }
     let base = root_dir(appid, root)?;
     let target = resolve(&base, path)?;
+    check_private(&target)?;
     if !target.is_file() {
         return Err(format!("{} is not a file (only single files can be deleted)", target.display()));
     }

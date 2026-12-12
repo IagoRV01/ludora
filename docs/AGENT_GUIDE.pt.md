@@ -4,6 +4,8 @@
 
 Escopo: **só jogos**. Biblioteca, explorar a loja, recomendações, abrir jogos e criar mods. Perfil, amigos, chat, suporte, mercado, carteira e configurações da conta não estão disponíveis, então não procure por eles.
 
+**Pediram um mod? Chame primeiro `mod_guide app=<jogo>`.** Ele diz a engine (pelos arquivos locais e pelo PCGamingWiki e Wikidata), como se fazem mods para ela, quais ferramentas usar, onde os mods ficam neste PC, se tem anti-cheat e os próximos passos. Também funciona com jogos que não estão instalados.
+
 1. `status`: se o cliente está aberto, se tem alguém conectado e qual jogo está rodando.
 2. `list_installed` (ou `list_library` para tudo o que foi comprado) para achar um jogo.
 3. `game_info app=<id ou nome>`: pasta de instalação, configurações de inicialização, engine e onde os mods ficam.
@@ -25,7 +27,8 @@ Escopo: **só jogos**. Biblioteca, explorar a loja, recomendações, abrir jogos
 
 ## Regras
 - Dá para indicar um jogo pelo id ou pelo nome. Se o nome for ambíguo, o erro lista os candidatos.
-- As ferramentas de arquivos ficam presas a uma pasta raiz: `install`, `workshop`, `userdata` (só a pasta desse jogo), `sourcemods`, `data`.
+- As ferramentas de arquivos ficam presas a uma pasta raiz: `install`, `workshop`, `userdata` (só a pasta desse jogo), `sourcemods`, `steam` (somente leitura; os arquivos de login, perfil, amigos e cookies ficam escondidos), `data`.
+- Não dá para desinstalar jogos pelo Ludora.
 - `client_action validate` restaura os arquivos do jogo e apaga os mods manuais da pasta de instalação.
 - `set_launch_options` só funciona com o cliente fechado. Fora isso, passe os argumentos em `args` no `launch_game`.
 - Nunca altere jogos com VAC ou anti-cheat para jogar online. Teste offline (`-insecure`, servidores locais).

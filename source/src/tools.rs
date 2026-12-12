@@ -18,8 +18,8 @@ fn app_prop() -> Value {
     json!({"type": ["integer", "string"], "description": "Steam app id (e.g. 550) or game name, full or partial (e.g. \"left 4 dead 2\")"})
 }
 fn root_prop() -> Value {
-    json!({"type": "string", "enum": ["install", "workshop", "userdata", "sourcemods", "data"], "default": "install",
-           "description": "Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, data = ludora's own scratch folder (extractions, packs)"})
+    json!({"type": "string", "enum": ["install", "workshop", "userdata", "sourcemods", "steam", "data"], "default": "install",
+           "description": "Which folder `path` is relative to: install = the game's install folder, workshop = downloaded Workshop items, userdata = this game's per-account data (cloud saves in remote/), sourcemods = steamapps/sourcemods, steam = the whole Steam folder READ-ONLY (manifests, appcache, workshop, shader cache, logs; account/profile/login files are always hidden), data = ludora's own scratch folder (extractions, packs)"})
 }
 
 pub fn catalogue() -> Vec<Tool> {
@@ -41,6 +41,13 @@ pub fn catalogue() -> Vec<Tool> {
         Tool { name: "game_info", writes: false,
             description: "Everything about one game: install folder, size, build, launch configurations (executables + arguments), user launch options, playtime, achievements, running processes, detected engine with modding guide (where mods go, useful launch options, tools), Workshop summary, cloud-save folder.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
+        Tool { name: "mod_guide", writes: false,
+            description: "CALL THIS FIRST when asked to create or install a mod. Everything needed to mod one game: engine (local file detection cross-checked with PCGamingWiki and Wikidata), how mods work for that engine (steps, scripting language, file formats, tools with links), game-specific notes, concrete mod folders on this PC, PCGamingWiki's modding sections, launch options, config/save paths, graphics API, anti-cheat, community hubs (Workshop, Thunderstore, Nexus, ModDB) and next steps. Works for games that aren't installed or owned too. Online data is cached for 14 days.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(),
+                "refresh": {"type": "boolean", "default": false, "description": "ignore the cache and fetch online data again"}}}) },
+        Tool { name: "engine_guide", writes: false,
+            description: "Modding guide for an engine by name (RAGE, Source, Source 2, Unity, Unreal Engine 4, Creation Engine, REDengine, RE Engine, Frostbite, Godot, GameMaker, Ren'Py, ...). Without engine: lists the known engines.",
+            schema: json!({"type": "object", "properties": {"engine": {"type": "string"}}}) },
         Tool { name: "game_status", writes: false,
             description: "Quick state of one game: installed, update/download progress, running processes (pid, memory).",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
@@ -57,9 +64,9 @@ pub fn catalogue() -> Vec<Tool> {
             description: "Terminate every process running from the game's install folder.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop()}}) },
         Tool { name: "client_action", writes: false,
-            description: "Game actions in the Steam client: install, uninstall, validate (restores original files, undoing manual mods), store_page, library_page, workshop_page, properties, backup, downloads, library, start (silent, tray only), start_visible, shutdown. Install/uninstall show a Steam confirmation dialog. Social, profile, support and account features are intentionally not available.",
+            description: "Game actions in the Steam client: install, validate (restores original files, undoing manual mods), store_page, library_page, workshop_page, properties, backup, downloads, library, start (silent, tray only), start_visible, shutdown. Install shows a Steam confirmation dialog. Uninstalling games and social, profile, support and account features are intentionally not available.",
             schema: json!({"type": "object", "required": ["action"], "properties": {
-                "action": {"type": "string", "enum": ["install", "uninstall", "validate", "store_page", "library_page", "workshop_page", "properties", "backup", "downloads", "library", "start", "start_visible", "shutdown"]},
+                "action": {"type": "string", "enum": ["install", "validate", "store_page", "library_page", "workshop_page", "properties", "backup", "downloads", "library", "start", "start_visible", "shutdown"]},
                 "app": app_prop(),
                 "dry_run": {"type": "boolean", "default": false}}}) },
         Tool { name: "workshop_items", writes: false,
@@ -230,6 +237,21 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
         "list_library" => actions::list_library(s(a, "filter"), s(a, "sort").unwrap_or("name"), n(a, "limit", 200) as usize),
         "game_info" => actions::game_info(&root, app(&root, a)?),
         "game_status" => actions::game_status(&root, app(&root, a)?),
+        "mod_guide" => {
+            let v = a.get("app").or_else(|| a.get("appid")).ok_or("missing 'app' (app id or game name)")?;
+            let (id, hint) = match actions::resolve_app(&root, v) {
+                Ok(id) => (id, None),
+                Err(e) => {
+                    // not installed or owned: find it in the store by name
+                    let term = v.as_str().ok_or(e.clone())?;
+                    let r = store::search(term, &config::get_str("country", "US"), &config::get_str("language", "english")).map_err(|_| e.clone())?;
+                    let first = r["results"].as_array().and_then(|x| x.first()).ok_or(e)?;
+                    (first["appid"].as_u64().unwrap_or(0) as u32, first["name"].as_str().map(|s| s.to_string()))
+                }
+            };
+            crate::online::mod_guide(&root, id, hint, b(a, "refresh", false))
+        }
+        "engine_guide" => crate::online::engine_guide(s(a, "engine")),
         "launch_game" => {
             let args: Vec<String> = match a.get("args") {
                 Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),

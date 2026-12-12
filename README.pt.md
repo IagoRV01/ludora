@@ -14,18 +14,32 @@ Os launchers de jogos são feitos para pessoas: janelas, botões e páginas web.
 
 O Ludora cobre **só jogos**: sua biblioteca, explorar a loja, recomendações, abrir jogos e criar mods. Editar o perfil, amigos, chat, chamados de suporte, o mercado da comunidade, a carteira e as configurações da conta ficam **de fora de propósito**: nenhuma ferramenta chega neles. Os agentes também nunca veem o seu nome de login.
 
+Os agentes podem **ler** toda a pasta da Steam (manifestos, appcache, Workshop, logs), mas o Ludora sempre esconde os arquivos de login, sessão, perfil, amigos e cookies, seja qual for o caminho pedido. A pasta da Steam é somente leitura e **nenhuma ferramenta consegue desinstalar jogos**.
+
 ## Sua conta
 
 O Ludora usa o cliente Steam que já está conectado no seu PC: a mesma conta, as mesmas bibliotecas e os mesmos jogos instalados. Ele **nunca lida com senhas**. Se ninguém estiver conectado, `client_action start` abre o cliente e você entra uma vez, como sempre. Para ter a lista exata de jogos comprados, você pode adicionar a sua própria chave da Web API (`config_set webapi_key ...`). Sem ela, o Ludora usa o cache local da biblioteca do cliente.
 
-## Ferramentas (28)
+## Guia de mods com informações da internet
+
+Peça a um agente "um mod para GTA V" e a primeira coisa que ele faz é chamar `mod_guide`. Para qualquer jogo, instalado ou não, comprado ou não, ele devolve:
+
+- **A engine**, detectada nos arquivos do jogo e conferida com o **PCGamingWiki** e o **Wikidata** (GTA V → RAGE, Skyrim → Creation Engine, Palworld → Unreal Engine 5, Terraria → XNA/FNA...).
+- **Como se fazem mods para essa engine**, a partir de uma base de conhecimento embutida com 30 engines e notas para jogos populares: os passos, a linguagem de script, os formatos de arquivo e as ferramentas com link (Script Hook V e OpenIV para RAGE, BepInEx e Harmony para Unity, UE4SS e FModel para Unreal, Creation Kit e SKSE para os jogos da Bethesda...).
+- **O que o PCGamingWiki diz do jogo**: as seções de mods e melhorias essenciais, os mods e ferramentas que ele cita, opções de inicialização, API gráfica, middleware, **anti-cheat** (BattlEye, VAC, EAC...) e os caminhos de configuração e de saves.
+- As **pastas de mods concretas neste PC**, comunidades (Workshop, Thunderstore, Nexus, ModDB) e **próximos passos** usando as ferramentas do Ludora.
+
+Os dados da internet ficam em cache por 14 dias. `engine_guide` explica uma engine específica.
+
+## Ferramentas (30)
 
 | Área | Ferramentas |
 |---|---|
 | Visão geral | `status`, `list_installed`, `list_library`, `game_info`, `game_status` |
+| Saber modar | `mod_guide` (engine + como modar, com fontes da internet), `engine_guide` |
 | Descobrir | `store_search` (por nome, tags, preço e ordem), `store_browse` (mais vendidos, lançamentos, promoções, em breve), `recommend_games` (pelo seu tempo de jogo, parecidos com um jogo ou por tags), `list_tags`, `store_details` |
 | Jogar | `launch_game` (pelo cliente, ou `direct` salvando um log), `stop_game`, `set_launch_options` |
-| Cliente | `client_action`: instalar, desinstalar, verificar, páginas da loja/biblioteca/Workshop, propriedades, downloads, iniciar (na bandeja), fechar |
+| Cliente | `client_action`: instalar, verificar, páginas da loja/biblioteca/Workshop, propriedades, downloads, iniciar (na bandeja), fechar (sem desinstalar) |
 | Mods | `files_list/read/search/write/delete` (limitadas às pastas do jogo), `mod_backups`, `mod_restore` (desfaz cada mudança) |
 | Arquivos | `vpk_list`, `vpk_extract`, `vpk_pack` (VPK v1/v2 do Source, .gma do Garry's Mod) |
 | Conteúdo da comunidade | `workshop_items` (itens do Workshop baixados, com título), `game_logs` |
@@ -50,7 +64,7 @@ O código também encontra o cliente no Linux e no macOS, mas nesses sistemas el
 
 ## Segurança
 
-- As ferramentas de arquivos não saem da pasta escolhida (a instalação do jogo, os itens do Workshop, os dados do jogo em userdata, sourcemods ou a pasta de dados do Ludora).
+- As ferramentas de arquivos não saem da pasta escolhida (a instalação do jogo, os itens do Workshop, os dados do jogo em userdata, sourcemods, a pasta da Steam em somente leitura ou a pasta de dados do Ludora). Os arquivos de login, sessão, perfil, amigos e cookies ficam sempre escondidos.
 - Na primeira vez que o Ludora mexe em um arquivo, ele guarda o original. `mod_restore` devolve os originais e apaga os arquivos que os mods adicionaram.
 - `config_set allow_writes false` ativa o modo somente leitura.
 - A API HTTP só escuta em 127.0.0.1 e recusa requisições de navegador vindas de outros sites.

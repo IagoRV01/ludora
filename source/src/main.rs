@@ -11,7 +11,9 @@ mod config;
 mod engine;
 mod files;
 mod http;
+mod kb;
 mod mcp;
+mod online;
 mod recommend;
 mod steam;
 mod store;
@@ -23,6 +25,9 @@ use serde_json::{json, Map, Value};
 
 const ALIASES: &[(&str, &str)] = &[
     ("recommend", "recommend_games"),
+    ("guide", "mod_guide"),
+    ("modguide", "mod_guide"),
+    ("engine", "engine_guide"),
     ("browse", "store_browse"),
     ("games", "list_installed"),
     ("installed", "list_installed"),

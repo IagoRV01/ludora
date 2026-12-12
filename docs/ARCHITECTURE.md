@@ -3,8 +3,10 @@
 ## Scope rule (do not break)
 Ludora is **games only**: library, store discovery, recommendations, launching, modding. Never add tools or
 `client_action` URIs for profile, friends, chat, support, community market, wallet, account settings or
-client settings, and never expose login names (`AccountName`) or account config files. The `steam` file root
-was removed on purpose. The project name avoids the "Steam" brand: keep it that way (nominative mentions such
+client settings, and never expose login names (`AccountName`) or account config files. Never add uninstalling.
+The `steam` file root is READ-ONLY and every file tool goes through `files::private_reason()`, which hides
+`config/`, `ssfn*`, `userdata/*/config` and `userdata/*/7`, `friends/`, `dumps/`, `appcache/{stats,httpcache,avatarcache}`,
+htmlcache/cookies and the account/session logs, for every root (the C: library sits inside the Steam folder). The project name avoids the "Steam" brand: keep it that way (nominative mentions such
 as "works with the Steam client" are fine, plus the trademark notice in the READMEs).
 
 Single Rust binary, `source/` (crate `ludora`). Build with `scripts/build.ps1`: cargo's target-dir is `debug/cargo` (see `source/.cargo/config.toml`), and the exe gets copied to `target/ludora.exe`.
@@ -25,6 +27,8 @@ Single Rust binary, `source/` (crate `ludora`). Build with `scripts/build.ps1`: 
 | `vpk.rs` | VPK v1/v2 reader (multi-part `_NNN.vpk`, preload bytes, archive 0x7fff = data inside the _dir file), single-file VPK v1 writer, Garry's Mod `.gma` reader (archive 0xfffe = absolute offsets), and the glob matcher used everywhere. |
 | `store.rs` | Public endpoints: storesearch, appdetails, featuredcategories (`store_browse`), tagdata/populartags (tag names, cached), the search results page `search/results/?infinite=1` (JSON wrapper around HTML rows, parsed with regex: appid, title, price, review %, release date, tag ids; it ignores count < 25, so we truncate), GetPublishedFileDetails (Workshop titles), and the optional GetOwnedGames that needs the user's Web API key. |
 | `recommend.rs` | `recommend_games`: builds a tag profile from `common/store_tags` in the local appinfo of played games (type game, ≥1 h, weight ln(hours), generic tags down-weighted), queries store search with pairs of the top tags sorted by reviews, drops owned games and anything with <70 % positive or <200 reviews, and scores by tag weight × review² × log(review count). |
+| `kb.rs` + `data/engines.json` | Built-in modding knowledge base (compiled in with include_str!): 30 engines, each with local_ids (matches `engine::detect`, Unity as `unity:mono` / `unity:il2cpp`), aliases (match PCGamingWiki/Wikidata engine names, longest alias wins; tested in kb.rs), steps, scripting, formats, tools with URLs, hubs, online warning and a starter mod, plus `games` notes per app id. Extend the JSON, not the code. |
+| `online.rs` | `mod_guide` / `engine_guide`. PCGamingWiki: `api/appid.php?appid=N` redirects to the page (Cargo queries are forbidden for anonymous users), then `action=parse&prop=wikitext`; the parser reads Infobox rows (engine/developer/publisher), the `{{API}}` and `{{Middleware}}` templates (anti-cheat!), `Standard table/row` launch options, `Game data/config|saves` paths, and modding / essential-improvement sections, with `clean()` turning wikitext into text. Wikidata: SPARQL on P1733 (Steam app id), P408 engine, P277 language. Thunderstore community list (cached). Everything is cached 14 days in `ludora-data/knowledge/<appid>.json`. The engine decision: local detection if it isn't "unknown", else the first online name that maps to the KB, else generic_native. |
 | `config.rs` | `ludora-data/config.json`: webapi_key, country, language, allow_writes. |
 
 ## Data locations

@@ -8,7 +8,8 @@ use std::io::{BufRead, Write};
 
 const INSTRUCTIONS: &str = "ludora exposes the games side of the user's local Steam client, and only that: library, store discovery, \
 recommendations, launching and modding. Profile, friends, chat, support, market, wallet and account settings are deliberately out of scope. Start with status, then list_installed or list_library. \
-Games can be referenced by app id or by name. For modding: game_info gives the engine, mod folders and launch options; \
+Games can be referenced by app id or by name. When the user wants a mod for a game, call mod_guide first: it identifies the engine \
+(local files + PCGamingWiki + Wikidata) and explains how mods are made for it, with tools, folders and anti-cheat warnings; \
 files_* tools are sandboxed to the game's folders and every write is backed up (mod_backups / mod_restore undo it). \
 Never touch VAC/anti-cheat protected games for online play: test mods offline (-insecure, local servers). \
 ludora never handles Steam passwords: if no account is signed in, ask the user to sign in in the Steam window.";
