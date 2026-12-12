@@ -66,7 +66,7 @@ fn handle(msg: &Value) -> Option<Value> {
         }
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({"tools": tools::catalogue().iter().map(|t| {
-            let mut ann = json!({"title": t.name, "readOnlyHint": !t.writes && !matches!(t.name, "launch_game" | "stop_game" | "client_action" | "config_set"), "openWorldHint": matches!(t.name, "store_search" | "store_details" | "store_browse" | "recommend_games" | "list_tags" | "workshop_items")});
+            let mut ann = json!({"title": t.name, "readOnlyHint": !t.writes && !matches!(t.name, "launch_game" | "stop_game" | "client_action" | "config_set" | "workshop_upload"), "openWorldHint": matches!(t.name, "store_search" | "store_details" | "store_browse" | "recommend_games" | "list_tags" | "workshop_items" | "workshop_upload")});
             if matches!(t.name, "stop_game" | "files_delete" | "mod_restore") { ann["destructiveHint"] = json!(true); }
             json!({"name": t.name, "description": t.description, "inputSchema": t.schema, "annotations": ann})
         }).collect::<Vec<_>>()})),

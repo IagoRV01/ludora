@@ -26,6 +26,7 @@ Scope: **games only**. Library, store discovery, recommendations, launching and 
 7. Undo everything: `mod_restore app=550`.
 
 ## Rules
+- Save your work: `workshop_upload app=<id> content_dir=<folder> title=...` stores it on the Workshop as a private item (never public; the human publishes it). Update it later with `item_id` from `workshop_my_uploads`.
 - Games can be named by id or name. Ambiguous names return an error that lists the candidates.
 - File tools are sandboxed per root: `install`, `workshop`, `userdata` (this game's folder only), `sourcemods`, `steam` (read-only; login, profile, friends and cookie files are hidden), `data`.
 - Games cannot be uninstalled through Ludora.

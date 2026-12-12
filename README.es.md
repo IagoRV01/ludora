@@ -31,7 +31,15 @@ Pide a un agente "un mod para GTA V" y lo primero que hará es llamar a `mod_gui
 
 Los datos de internet se guardan en caché 14 días. `engine_guide` explica un motor concreto.
 
-## Herramientas (30)
+## Guardar mods en la Workshop (en privado)
+
+Si se apaga el PC, el trabajo de un agente no debería perderse. `workshop_upload` guarda la carpeta de un mod en la Workshop de Steam con la API oficial de Steamworks, usando el cliente de Steam que ya tienes iniciado en tu PC. Lo sube en **privado** por defecto (o solo para amigos, u oculto), y **nunca en público**. Una persona real revisa el objeto en su página de la Workshop y lo hace público desde ahí. `workshop_my_uploads` lista lo que se ha subido para que el agente pueda actualizarlo después (`item_id`). `dry_run` comprueba que la cuenta puede subir contenido para ese juego, sin crear nada.
+
+## Verlo en acción
+
+En [docs/examples](docs/examples/README.es.md) hay capturas reales de una IA convirtiendo a Puro de *Changed* en un modelo de jugador de Counter-Strike 2, con cámara en tercera persona, usando Ludora paso a paso.
+
+## Herramientas (32)
 
 | Área | Herramientas |
 |---|---|
@@ -42,7 +50,7 @@ Los datos de internet se guardan en caché 14 días. `engine_guide` explica un m
 | Cliente | `client_action`: instalar, verificar, páginas de tienda/biblioteca/Workshop, propiedades, descargas, iniciar (en la bandeja), cerrar (sin desinstalar) |
 | Mods | `files_list/read/search/write/delete` (limitados a las carpetas del juego), `mod_backups`, `mod_restore` (deshace cada cambio) |
 | Archivos | `vpk_list`, `vpk_extract`, `vpk_pack` (VPK v1/v2 de Source, .gma de Garry's Mod) |
-| Contenido de la comunidad | `workshop_items` (objetos del Workshop descargados, con título), `game_logs` |
+| Contenido de la comunidad | `workshop_items` (objetos del Workshop descargados, con título), `workshop_upload` (privado), `workshop_my_uploads`, `game_logs` |
 
 `game_info` detecta el motor (Source, Source 2, GoldSrc, Unity Mono/IL2CPP, Unreal 1-5, Godot, GameMaker, Ren'Py, RPG Maker, LÖVE, Creation, RAGE, XNA/FNA, BeamNG, Prism3D, Electron, Java). Devuelve una guía para modearlo: dónde van los mods, qué opciones de lanzamiento sirven, qué herramientas usar y dónde están los logs.
 

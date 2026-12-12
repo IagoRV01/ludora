@@ -26,6 +26,7 @@ Alcance: **solo juegos**. Biblioteca, explorar la tienda, recomendaciones, abrir
 7. Deshacerlo todo: `mod_restore app=550`.
 
 ## Reglas
+- Guarda tu trabajo: `workshop_upload app=<id> content_dir=<carpeta> title=...` lo guarda en la Workshop como objeto privado (nunca público; lo publica la persona). Actualízalo después con el `item_id` de `workshop_my_uploads`.
 - Los juegos se pueden nombrar por id o por nombre. Si un nombre es ambiguo, el error lista los candidatos.
 - Las herramientas de archivos están limitadas a una carpeta raíz: `install`, `workshop`, `userdata` (solo la carpeta de ese juego), `sourcemods`, `steam` (solo lectura; los archivos de inicio de sesión, perfil, amigos y cookies están ocultos), `data`.
 - Con Ludora no se pueden desinstalar juegos.

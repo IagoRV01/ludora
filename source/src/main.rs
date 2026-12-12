@@ -20,12 +20,15 @@ mod store;
 mod tools;
 mod vdf;
 mod vpk;
+mod workshop;
 
 use serde_json::{json, Map, Value};
 
 const ALIASES: &[(&str, &str)] = &[
     ("recommend", "recommend_games"),
     ("guide", "mod_guide"),
+    ("upload", "workshop_upload"),
+    ("uploads", "workshop_my_uploads"),
     ("modguide", "mod_guide"),
     ("engine", "engine_guide"),
     ("browse", "store_browse"),
@@ -108,6 +111,11 @@ fn main() {
         }
         Some("-V") | Some("--version") => {
             println!("ludora {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        Some("__workshop_worker") => {
+            // internal: one Steamworks session with SteamAppId set by the parent (see workshop.rs)
+            println!("{}", serde_json::to_string(&workshop::worker(args.get(1).map(|s| s.as_str()).unwrap_or(""))).unwrap());
             0
         }
         Some("mcp") => {

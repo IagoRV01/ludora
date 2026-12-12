@@ -75,6 +75,21 @@ pub fn catalogue() -> Vec<Tool> {
                 "with_titles": {"type": "boolean", "default": true, "description": "fetch titles from the public Steam API"},
                 "filter": {"type": "string", "description": "substring of title or id"},
                 "limit": {"type": "integer", "default": 100}}}) },
+        Tool { name: "workshop_upload", writes: true,
+            description: "Save a mod to the Steam Workshop so it is never lost (e.g. if the PC is turned off): uploads a folder as a PRIVATE item (default; also friends or unlisted) through the official Steamworks API with the signed-in Steam client. Never public: a human reviews it on the item page and makes it public there. Pass item_id to update an existing item. Use dry_run to check that the account can upload for this game without creating anything. While it runs, Steam shows the user as playing that game for a moment.",
+            schema: json!({"type": "object", "required": ["app", "content_dir"], "properties": {"app": app_prop(),
+                "content_dir": {"type": "string", "description": "folder to upload: absolute, or relative to Ludora's data folder"},
+                "title": {"type": "string", "description": "required for a new item"},
+                "description": {"type": "string"},
+                "preview": {"type": "string", "description": "preview image (png/jpg, < 1 MB): absolute or data-relative"},
+                "tags": {"type": ["array", "string"], "items": {"type": "string"}},
+                "change_note": {"type": "string", "default": "Uploaded by Ludora"},
+                "visibility": {"type": "string", "enum": ["private", "friends", "unlisted"], "default": "private"},
+                "item_id": {"type": "string", "description": "existing Workshop item id to update"},
+                "dry_run": {"type": "boolean", "default": false}}}) },
+        Tool { name: "workshop_my_uploads", writes: false,
+            description: "Workshop items uploaded through Ludora (id, title, visibility, url) so an agent can find and update its earlier work.",
+            schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
         Tool { name: "game_logs", writes: false,
             description: "Find a game's log files (Source console.log, Unity Player.log, BepInEx/MelonLoader logs, crash dumps, ludora direct-launch logs) and return the tail of the newest one.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "tail_lines": {"type": "integer", "default": 80}}}) },
@@ -270,6 +285,22 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
         "stop_game" => actions::stop_game(&root, app(&root, a)?),
         "client_action" => actions::steam_action(&root, s(a, "action").ok_or("missing 'action'")?, opt_app(&root, a)?, b(a, "dry_run", false)),
         "workshop_items" => actions::workshop_items(&root, app(&root, a)?, b(a, "with_titles", true), s(a, "filter"), n(a, "limit", 100) as usize),
+        "workshop_upload" => {
+            let data_rel = |p: &str| -> Res<PathBuf> { if Path::new(p).is_absolute() { Ok(PathBuf::from(p)) } else { files::resolve(&files::data_dir(), p) } };
+            crate::workshop::upload(&root, crate::workshop::UploadReq {
+                appid: app(&root, a)?,
+                item_id: a.get("item_id").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))),
+                content_dir: data_rel(s(a, "content_dir").ok_or("missing 'content_dir'")?)?,
+                title: s(a, "title").map(|x| x.to_string()),
+                description: s(a, "description").map(|x| x.to_string()),
+                preview: match s(a, "preview") { Some(p) => Some(data_rel(p)?), None => None },
+                tags: list_arg(a, "tags"),
+                change_note: s(a, "change_note").unwrap_or("Uploaded by Ludora").to_string(),
+                visibility: s(a, "visibility").unwrap_or("private").to_string(),
+                dry_run: b(a, "dry_run", false),
+            })
+        }
+        "workshop_my_uploads" => Ok(crate::workshop::my_uploads(opt_app(&root, a)?)),
         "game_logs" => game_logs(&root, app(&root, a)?, n(a, "tail_lines", 80) as usize),
         "files_list" => {
             let base = files::root_dir(opt_app(&root, a)?, s(a, "root").unwrap_or("install"))?;

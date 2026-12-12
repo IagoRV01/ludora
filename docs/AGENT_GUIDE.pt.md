@@ -26,6 +26,7 @@ Escopo: **só jogos**. Biblioteca, explorar a loja, recomendações, abrir jogos
 7. Desfazer tudo: `mod_restore app=550`.
 
 ## Regras
+- Salve seu trabalho: `workshop_upload app=<id> content_dir=<pasta> title=...` guarda o mod na Workshop como item privado (nunca público; quem publica é a pessoa). Atualize depois com o `item_id` de `workshop_my_uploads`.
 - Dá para indicar um jogo pelo id ou pelo nome. Se o nome for ambíguo, o erro lista os candidatos.
 - As ferramentas de arquivos ficam presas a uma pasta raiz: `install`, `workshop`, `userdata` (só a pasta desse jogo), `sourcemods`, `steam` (somente leitura; os arquivos de login, perfil, amigos e cookies ficam escondidos), `data`.
 - Não dá para desinstalar jogos pelo Ludora.

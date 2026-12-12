@@ -100,6 +100,31 @@ Steam Workshop items downloaded for a game: id, folder on disk, files, size, upd
 | filter | string |  | substring of title or id |
 | limit | integer | 100 |  |
 
+## `workshop_upload`  *(writes)*
+
+Save a mod to the Steam Workshop so it is never lost (e.g. if the PC is turned off): uploads a folder as a PRIVATE item (default; also friends or unlisted) through the official Steamworks API with the signed-in Steam client. Never public: a human reviews it on the item page and makes it public there. Pass item_id to update an existing item. Use dry_run to check that the account can upload for this game without creating anything. While it runs, Steam shows the user as playing that game for a moment.
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| content_dir **required** | string |  | folder to upload: absolute, or relative to Ludora's data folder |
+| title | string |  | required for a new item |
+| description | string |  |  |
+| preview | string |  | preview image (png/jpg, < 1 MB): absolute or data-relative |
+| tags | array/string |  |  |
+| change_note | string | Uploaded by Ludora |  |
+| visibility | string (private, friends, unlisted) | private |  |
+| item_id | string |  | existing Workshop item id to update |
+| dry_run | boolean | False |  |
+
+## `workshop_my_uploads`
+
+Workshop items uploaded through Ludora (id, title, visibility, url) so an agent can find and update its earlier work.
+
+| arg | type | default | description |
+|---|---|---|---|
+| app | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+
 ## `game_logs`
 
 Find a game's log files (Source console.log, Unity Player.log, BepInEx/MelonLoader logs, crash dumps, ludora direct-launch logs) and return the tail of the newest one.

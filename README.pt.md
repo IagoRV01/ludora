@@ -31,7 +31,15 @@ Peça a um agente "um mod para GTA V" e a primeira coisa que ele faz é chamar `
 
 Os dados da internet ficam em cache por 14 dias. `engine_guide` explica uma engine específica.
 
-## Ferramentas (30)
+## Salvar mods na Workshop (em privado)
+
+Se o PC desligar, o trabalho de um agente não deveria se perder. `workshop_upload` guarda a pasta de um mod na Workshop da Steam pela API oficial do Steamworks, usando o cliente Steam que já está conectado no seu PC. Ele envia como **privado** por padrão (ou só para amigos, ou não listado), e **nunca público**. Uma pessoa de verdade revisa o item na página da Workshop e o torna público por lá. `workshop_my_uploads` lista o que foi enviado para o agente poder atualizar depois (`item_id`). `dry_run` confere se a conta pode enviar conteúdo para aquele jogo, sem criar nada.
+
+## Veja funcionando
+
+Em [docs/examples](docs/examples/README.pt.md) há capturas reais de uma IA transformando o Puro de *Changed* em um modelo de jogador do Counter-Strike 2, com câmera em terceira pessoa, usando o Ludora passo a passo.
+
+## Ferramentas (32)
 
 | Área | Ferramentas |
 |---|---|
@@ -42,7 +50,7 @@ Os dados da internet ficam em cache por 14 dias. `engine_guide` explica uma engi
 | Cliente | `client_action`: instalar, verificar, páginas da loja/biblioteca/Workshop, propriedades, downloads, iniciar (na bandeja), fechar (sem desinstalar) |
 | Mods | `files_list/read/search/write/delete` (limitadas às pastas do jogo), `mod_backups`, `mod_restore` (desfaz cada mudança) |
 | Arquivos | `vpk_list`, `vpk_extract`, `vpk_pack` (VPK v1/v2 do Source, .gma do Garry's Mod) |
-| Conteúdo da comunidade | `workshop_items` (itens do Workshop baixados, com título), `game_logs` |
+| Conteúdo da comunidade | `workshop_items` (itens do Workshop baixados, com título), `workshop_upload` (privado), `workshop_my_uploads`, `game_logs` |
 
 `game_info` detecta a engine (Source, Source 2, GoldSrc, Unity Mono/IL2CPP, Unreal 1-5, Godot, GameMaker, Ren'Py, RPG Maker, LÖVE, Creation, RAGE, XNA/FNA, BeamNG, Prism3D, Electron, Java). Ele devolve um guia de mods: onde os mods ficam, opções de inicialização úteis, ferramentas e onde estão os logs.
 

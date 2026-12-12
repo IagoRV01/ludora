@@ -31,7 +31,15 @@ Ask an agent for "a mod for GTA V" and it calls `mod_guide` first. For any game,
 
 Online data is cached for 14 days. `engine_guide` explains a single engine.
 
-## Tools (30)
+## Save mods to the Workshop (private)
+
+If the PC is turned off, an agent's work shouldn't be lost. `workshop_upload` stores a mod folder on the Steam Workshop through the official Steamworks API, using the Steam client already signed in on your PC. It uploads as **private** by default (or friends-only or unlisted), and **never public**. A real person reviews the item on its Workshop page and makes it public there. `workshop_my_uploads` lists what was uploaded so the agent can update it later (`item_id`). `dry_run` checks that the account can upload for that game without creating anything.
+
+## See it working
+
+[docs/examples](docs/examples/README.md) has real captures of an AI turning Puro from *Changed* into a Counter-Strike 2 player model with a third-person camera, using Ludora step by step.
+
+## Tools (32)
 
 | Area | Tools |
 |---|---|
@@ -42,7 +50,7 @@ Online data is cached for 14 days. `engine_guide` explains a single engine.
 | Client | `client_action`: install, validate, store/library/workshop pages, properties, downloads, start (tray), shutdown (no uninstall) |
 | Modding | `files_list/read/search/write/delete` (sandboxed to the game's folders), `mod_backups`, `mod_restore` (undo every change) |
 | Archives | `vpk_list`, `vpk_extract`, `vpk_pack` (Source VPK v1/v2, Garry's Mod .gma) |
-| Community content | `workshop_items` (downloaded Workshop items with titles), `game_logs` |
+| Community content | `workshop_items` (downloaded Workshop items with titles), `workshop_upload` (private), `workshop_my_uploads`, `game_logs` |
 
 `game_info` detects the engine (Source, Source 2, GoldSrc, Unity Mono/IL2CPP, Unreal 1-5, Godot, GameMaker, Ren'Py, RPG Maker, LÖVE, Creation, RAGE, XNA/FNA, BeamNG, Prism3D, Electron, Java). It returns a modding guide with where mods go, useful launch options, tools and log files.
 
