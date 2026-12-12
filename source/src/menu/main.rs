@@ -62,6 +62,10 @@ struct GameState {
     async_note: Option<String>,
     /// path of the running cs2.exe (tells whether it runs from a Ludora test instance)
     exe: Option<PathBuf>,
+    /// last `getpos` answer: eye x, y, z and view yaw (degrees)
+    eye: Option<(f32, f32, f32, f32)>,
+    /// entity index of the in-game menu panel (ent_setpos needs the index)
+    panel_idx: Option<u32>,
 }
 
 /// Default agents the local player spawns with; a worn model replaces both (CT and T).
@@ -131,6 +135,30 @@ fn unwear(inst: &Path) -> Vec<String> {
         }
     }
     cmds
+}
+
+/// `ent_setpos` that puts the menu panel 55 units in front of the eyes, slightly left and down.
+fn panel_pos_cmd(shared: &Arc<Mutex<GameState>>) -> Option<String> {
+    let g = shared.lock().unwrap();
+    let (x, y, z, yaw) = g.eye?;
+    let idx = g.panel_idx?;
+    drop(g);
+    let r = yaw.to_radians();
+    let (fx, fy) = (r.cos(), r.sin());
+    let (lx, ly) = (-fy, fx); // left vector
+    let (px, py, pz) = (x + fx * 55.0 + lx * 8.0, y + fy * 55.0 + ly * 8.0, z - 4.0);
+    Some(format!("ent_setpos {idx} {px:.1} {py:.1} {pz:.1}"))
+}
+
+/// Append a line to ludora-data/menu.log (diagnostics for the in-game menu).
+fn mlog(msg: &str) {
+    use std::io::Write;
+    let p = data_dir().join("menu.log");
+    let _ = std::fs::create_dir_all(data_dir());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p) {
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(f, "{t} {msg}");
+    }
 }
 
 /// Same data folder as ludora.exe (both live in target/).
@@ -211,6 +239,7 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
                         g.total += 1;
                     }
                     con = Some(c);
+                    mlog("connected to the game console");
                     let _ = proxy.send_event(UserEvent::Connected);
                 }
             }
@@ -235,6 +264,27 @@ fn worker(shared: Arc<Mutex<GameState>>, rx: Receiver<Vec<String>>, proxy: Event
             }
             let mut lines = c.read_lines(Duration::from_millis(40), Duration::from_millis(20));
             lines.retain(|l| {
+                if let Some(rest) = l.trim().strip_prefix("setpos ") {
+                    // "setpos x y z;setang pitch yaw roll"
+                    let nums: Vec<f32> = rest.replace(";setang", " ").split_whitespace().filter_map(|n| n.parse().ok()).collect();
+                    if nums.len() >= 5 {
+                        shared.lock().unwrap().eye = Some((nums[0], nums[1], nums[2], nums[4]));
+                    }
+                    return false;
+                }
+                if l.contains("'lmw' (entindex") {
+                    if let Some(n) = l.rsplit("entindex ").next().and_then(|t| t.trim_end_matches(')').trim().parse().ok()) {
+                        shared.lock().unwrap().panel_idx = Some(n);
+                        mlog(&format!("panel entity index {n}"));
+                    }
+                    return false;
+                }
+                if l.starts_with("Searching for entities") || l.trim() == "\"lmw\"" || l.starts_with("Found 1 matches") {
+                    return false;
+                }
+                if l.contains("LUDORA") {
+                    mlog(&format!("console line: {l:?}"));
+                }
                 if let Some(k) = l.trim().strip_prefix("LUDORA:") {
                     let _ = proxy.send_event(UserEvent::GameKey(k.trim().to_string()));
                     false
@@ -729,6 +779,7 @@ impl App {
     ];
 
     fn game_key(&mut self, k: &str) {
+        mlog(&format!("game key {k} (menu open: {})", self.game_open));
         match k {
             "menu" | "back" if self.game_open || k == "menu" => {
                 if self.game_open {
@@ -769,10 +820,7 @@ impl App {
         self.game_open = false;
         // the menu keys were unbound before we opened (checked at design time); free them again
         let mut cmds: Vec<String> = Self::GAME_KEYS.iter().map(|(key, _)| format!("unbind {key}")).collect();
-        cmds.push("ent_fire ludora_menu Kill".into());
-        cmds.push("ent_fire ludora_menu_wt Kill".into());
-        cmds.push("ent_fire ludora_menu_hint HideHudHint !player".into());
-        cmds.push("ent_fire ludora_menu_hint Kill".into());
+        cmds.push("ent_fire lmw Kill".into());
         let _ = self.tx.send(cmds);
     }
 
@@ -781,16 +829,21 @@ impl App {
     fn game_draw(&mut self, rebuild_entity: bool) {
         self.last_game_draw = Instant::now();
         if !rebuild_entity {
-            let _ = self.tx.send(vec!["ent_fire ludora_menu Display".into()]);
+            let mut cmds = vec!["getpos".to_string()];
+            if let Some(c) = panel_pos_cmd(&self.shared) {
+                cmds.push(c);
+            }
+            let _ = self.tx.send(cmds);
             return;
         }
         let st = self.shared.lock().unwrap().clone();
-        let mut lines: Vec<String> = vec![format!("LUDORA · menú de mods{}", st.addon.as_ref().map(|a| format!(" ({a})")).unwrap_or_default())];
+        let _ = &st;
+        let mut lines: Vec<String> = vec!["LUDORA".to_string()];
         // window of rows around the selection
         let rows: Vec<usize> = (0..self.items.len()).collect();
         let pos = rows.iter().position(|&i| i == self.sel).unwrap_or(0);
-        let start = pos.saturating_sub(4).min(rows.len().saturating_sub(9));
-        for &i in rows.iter().skip(start).take(9) {
+        let start = pos.saturating_sub(3).min(rows.len().saturating_sub(7));
+        for &i in rows.iter().skip(start).take(7) {
             let it = &self.items[i];
             let line = match &it.act {
                 None => format!("— {} —", it.label),
@@ -806,35 +859,44 @@ impl App {
         }
         if !self.notice.is_empty() && self.notice_t.elapsed() < Duration::from_secs(10) {
             lines.push(String::new());
-            lines.push(self.notice.chars().take(60).collect());
+            lines.push(self.notice.chars().take(44).collect());
         }
-        lines.push("INS cerrar · flechas · Enter".into());
+        lines.push("INS cerrar".into());
         let msg: String = lines.join("\\n").replace('"', "'");
         // the whole console command must stay under CS2's ~512 byte line limit
         let mut msg = msg;
         while msg.len() > 360 {
             msg.pop();
         }
-        // world-space panel (point_worldtext renders in CS2; faces the camera) + HUD hint, alongside game_text
-        let wt_msg: String = {
-            let mut m = msg.clone();
-            while m.len() > 330 {
-                m.pop();
+        // world-space panel: CS2 draws point_worldtext (HUD-style game_text / env_hudhint are not
+        // shown). Recreated with the new text, then kept in front of the player's eyes.
+        // whole command < 512 bytes or CS2 creates a bare, nameless panel
+        let mut msg = msg;
+        while msg.len() > 280 {
+            msg.pop();
+        }
+        let create = format!("ent_create point_worldtext {{\"targetname\" \"lmw\" \"message\" \"{msg}\" \"font_size\" \"40\" \"world_units_per_pixel\" \"0.06\" \"reorient_mode\" \"1\" \"color\" \"255 214 120 255\"}}");
+        mlog(&format!("create ({} bytes): {create}", create.len()));
+        let _ = self.tx.send(vec![
+            "ent_fire lmw Kill".into(),
+            create,
+            "getpos".into(),
+        ]);
+        // move it once it exists (ent_create spawns at the end of the frame)
+        self.shared.lock().unwrap().panel_idx = None;
+        let tx = self.tx.clone();
+        let shared = self.shared.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(150));
+            let _ = tx.send(vec!["ent_find lmw".into()]);
+            for _ in 0..10 {
+                std::thread::sleep(Duration::from_millis(80));
+                if let Some(cmd) = panel_pos_cmd(&shared) {
+                    let _ = tx.send(vec![cmd]);
+                    break;
+                }
             }
-            m
-        };
-        let _ = self.tx.send(vec![
-            "ent_fire ludora_menu_wt Kill".into(),
-            format!("ent_create point_worldtext {{\"targetname\" \"ludora_menu_wt\" \"message\" \"{wt_msg}\" \"font_size\" \"36\" \"reorient_mode\" \"1\" \"fullbright\" \"1\" \"color\" \"255 214 120 255\"}}"),
-            "ent_fire ludora_menu_hint Kill".into(),
-            format!("ent_create env_hudhint {{\"targetname\" \"ludora_menu_hint\" \"message\" \"{wt_msg}\"}}"),
-        ]);
-        let _ = self.tx.send(vec!["ent_fire ludora_menu_hint ShowHudHint !player".into()]);
-        let _ = self.tx.send(vec![
-            "ent_fire ludora_menu Kill".into(),
-            format!("ent_create game_text {{\"targetname\" \"ludora_menu\" \"message\" \"{msg}\" \"x\" \"0.03\" \"y\" \"0.22\" \"color\" \"255 214 120\" \"holdtime\" \"1.2\" \"channel\" \"4\"}}"),
-            "ent_fire ludora_menu Display".into(),
-        ]);
+        });
     }
 
     fn move_sel(&mut self, d: i32) {
@@ -1127,10 +1189,10 @@ impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.ingame {
             if self.game_open {
-                if self.last_game_draw.elapsed() > Duration::from_millis(700) {
+                if self.last_game_draw.elapsed() > Duration::from_millis(250) {
                     self.game_draw(false);
                 }
-                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(250)));
+                el.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(120)));
             } else {
                 el.set_control_flow(ControlFlow::Wait);
             }
