@@ -88,7 +88,7 @@ scripts\user\connect-ai.ps1             # prints the MCP config for every AI cli
 scripts\user\connect-ai.ps1 -Claude     # registers it in Claude Code
 ```
 
-The code also finds the client on Linux and macOS, but those platforms are untested.
+The code also finds the client on Linux and macOS. Linux is tested on Bazzite with Proton games (process detection, overlay instances); macOS is untested.
 
 ## Safety
 

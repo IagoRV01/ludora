@@ -55,12 +55,17 @@ pub fn catalogue() -> Vec<Tool> {
             description: "Make a TEST INSTANCE of any installed game: a disposable mirror of its install folder built from hardlinks (no extra disk space, seconds to create) where mods can be installed and tested without ever touching the real install. Config/text files are real copies so the game can't rewrite the originals. Then install mods with files_write root=instance and start it with test_instance_launch.",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(),
                 "name": {"type": "string", "default": "test"},
-                "allow_copy": {"type": "boolean", "default": false, "description": "copy files when hardlinks are impossible (different drive); can use a lot of disk"}}}) },
+                "allow_copy": {"type": "boolean", "default": false, "description": "copy files when hardlinks are impossible (different drive); can use a lot of disk"},
+                "kind": {"type": "string", "enum": ["mirror", "overlay"], "default": "mirror", "description": "mirror = hardlink copy launched directly from its own folder. overlay = only the mod files; for games that must start from their real folder through Steam (Proton on Linux, external launchers like Rockstar's): the launch moves them into the install and the watcher takes them out when the game closes, so Steam's Play button stays vanilla"},
+                "swap_prefix": {"type": "array", "items": {"type": "string"}, "description": "overlay + Proton only: folders inside the game's prefix (relative to pfx/, e.g. drive_c/users/steamuser/Documents/Rockstar Games/GTA V) swapped with the instance's own copy while it runs: separate saves/settings"}}}) },
         Tool { name: "test_instance_launch", writes: false,
-            description: "Start a game from one of its test instances (direct launch of the game's executable, SteamAppId set, stdout/stderr captured to a log). Add the game's own test flags in args (e.g. CS2: -tools -insecure -addon <name>).",
+            description: "Start a game from one of its test instances. Mirror instances: direct launch of the game's executable, SteamAppId set, stdout/stderr captured to a log. Overlay instances: the mod files go into the real install, the game starts through Steam, and a watcher takes them out again when it closes. Add the game's own test flags in args (e.g. CS2: -tools -insecure -addon <name>).",
             schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "name": {"type": "string", "default": "test"},
                 "args": {"type": ["array", "string"], "items": {"type": "string"}}, "config_index": {"type": "string"},
                 "wait_seconds": {"type": "integer", "default": 0}, "dry_run": {"type": "boolean", "default": false}}}) },
+        Tool { name: "test_instance_restore", writes: true,
+            description: "Overlay instances: take the mod files back out of the real install (and swap the prefix folders back) now. The watcher does this by itself when the game closes; use it after a crash or reboot. Refuses while the game runs.",
+            schema: json!({"type": "object", "required": ["app"], "properties": {"app": app_prop(), "name": {"type": "string", "description": "only this instance (default: every applied one)"}}}) },
         Tool { name: "test_instance_list", writes: false,
             description: "Test instances Ludora has made (game, name, folder, running).",
             schema: json!({"type": "object", "properties": {"app": app_prop()}}) },
@@ -294,7 +299,15 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
         "list_library" => actions::list_library(s(a, "filter"), s(a, "sort").unwrap_or("name"), n(a, "limit", 200) as usize),
         "game_info" => actions::game_info(&root, app(&root, a)?),
         "game_status" => actions::game_status(&root, app(&root, a)?),
-        "test_instance_create" => crate::instances::create(&root, app(&root, a)?, s(a, "name").unwrap_or("test"), b(a, "allow_copy", false)),
+        "test_instance_create" => {
+            if s(a, "kind") == Some("overlay") {
+                let sp: Vec<String> = a.get("swap_prefix").and_then(|v| v.as_array()).map(|v| v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                crate::instances::create_overlay(&root, app(&root, a)?, s(a, "name").unwrap_or("test"), sp)
+            } else {
+                crate::instances::create(&root, app(&root, a)?, s(a, "name").unwrap_or("test"), b(a, "allow_copy", false))
+            }
+        }
+        "test_instance_restore" => crate::overlay::restore_app(&root, app(&root, a)?, s(a, "name")),
         "test_instance_launch" => {
             let args: Vec<String> = match a.get("args") {
                 Some(Value::Array(v)) => v.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect(),
@@ -327,8 +340,13 @@ pub fn call(name: &str, a: &Value) -> Res<Value> {
                 Some(Value::String(s)) => s.split_whitespace().map(|x| x.to_string()).collect(),
                 _ => vec![],
             };
+            let appid = app(&root, a)?;
+            // the real install must be vanilla for a normal launch: take out a leftover overlay
+            if !b(a, "dry_run", false) {
+                let _ = crate::overlay::restore_app(&root, appid, None);
+            }
             actions::launch(&root, LaunchReq {
-                appid: app(&root, a)?,
+                appid,
                 args,
                 mode: s(a, "mode").unwrap_or("steam").to_string(),
                 config_index: a.get("config_index").map(|v| v.as_str().map(|s| s.to_string()).unwrap_or_else(|| v.to_string())),

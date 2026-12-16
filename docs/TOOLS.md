@@ -59,10 +59,12 @@ Make a TEST INSTANCE of any installed game: a disposable mirror of its install f
 | app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
 | name | string | test |  |
 | allow_copy | boolean | False | copy files when hardlinks are impossible (different drive); can use a lot of disk |
+| kind | string (mirror, overlay) | mirror | mirror = hardlink copy launched directly from its own folder. overlay = only the mod files; for games that must start from their real folder through Steam (Proton on Linux, external launchers like Rockstar's): the launch moves them into the install and the watcher takes them out when the game closes, so Steam's Play button stays vanilla |
+| swap_prefix | array |  | overlay + Proton only: folders inside the game's prefix (relative to pfx/, e.g. drive_c/users/steamuser/Documents/Rockstar Games/GTA V) swapped with the instance's own copy while it runs: separate saves/settings |
 
 ## `test_instance_launch`
 
-Start a game from one of its test instances (direct launch of the game's executable, SteamAppId set, stdout/stderr captured to a log). Add the game's own test flags in args (e.g. CS2: -tools -insecure -addon <name>).
+Start a game from one of its test instances. Mirror instances: direct launch of the game's executable, SteamAppId set, stdout/stderr captured to a log. Overlay instances: the mod files go into the real install, the game starts through Steam, and a watcher takes them out again when it closes. Add the game's own test flags in args (e.g. CS2: -tools -insecure -addon <name>).
 
 | arg | type | default | description |
 |---|---|---|---|
@@ -72,6 +74,15 @@ Start a game from one of its test instances (direct launch of the game's executa
 | config_index | string |  |  |
 | wait_seconds | integer | 0 |  |
 | dry_run | boolean | False |  |
+
+## `test_instance_restore`  *(writes)*
+
+Overlay instances: take the mod files back out of the real install (and swap the prefix folders back) now. The watcher does this by itself when the game closes; use it after a crash or reboot. Refuses while the game runs.
+
+| arg | type | default | description |
+|---|---|---|---|
+| app **required** | integer/string |  | Steam app id (e.g. 550) or game name, full or partial (e.g. "left 4 dead 2") |
+| name | string |  | only this instance (default: every applied one) |
 
 ## `test_instance_list`
 

@@ -15,6 +15,7 @@ mod instances;
 mod kb;
 mod mcp;
 mod online;
+mod overlay;
 mod recommend;
 mod steam;
 mod store;
@@ -122,6 +123,16 @@ fn main() {
             // internal: one Steamworks session with SteamAppId set by the parent (see workshop.rs)
             println!("{}", serde_json::to_string(&workshop::worker(args.get(1).map(|s| s.as_str()).unwrap_or(""))).unwrap());
             0
+        }
+        Some("__procs_debug") => {
+            // internal: what the process scan sees (name, cmd[0], env SteamAppId) for .exe processes
+            actions::debug_procs();
+            0
+        }
+        Some("__overlay_watch") => {
+            // internal: restore an overlay instance once the game has closed (see overlay.rs)
+            let appid = args.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            overlay::watch(appid, args.get(2).map(|s| s.as_str()).unwrap_or("test"))
         }
         Some("mcp") => {
             mcp::serve();

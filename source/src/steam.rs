@@ -95,9 +95,21 @@ fn reg_dword(sub: &str, name: &str) -> Option<u32> {
         .get_value::<u32, _>(name)
         .ok()
 }
+/// Linux/macOS: the client keeps its "registry" in ~/.steam/registry.vdf
+/// (Registry/HKCU/Software/Valve/Steam/..., values as decimal or 0x hex strings).
 #[cfg(not(windows))]
-fn reg_dword(_sub: &str, _name: &str) -> Option<u32> {
-    None
+fn reg_dword(sub: &str, name: &str) -> Option<u32> {
+    let home = std::env::var_os("HOME")?;
+    let kv = vdf::parse_file(&Path::new(&home).join(".steam").join("registry.vdf"))?;
+    let mut node = kv.get("Registry")?.get("HKCU")?;
+    for part in sub.split('\\') {
+        node = node.get(part)?;
+    }
+    let v = node.str(name)?.trim().to_string();
+    match v.strip_prefix("0x").or_else(|| v.strip_prefix("0X")) {
+        Some(h) => u32::from_str_radix(h, 16).ok(),
+        None => v.parse::<u64>().ok().map(|n| n as u32),
+    }
 }
 
 /// Account id (32-bit) of the user currently signed in to the running client.
@@ -256,8 +268,23 @@ pub fn decode_state(flags: u64) -> Vec<&'static str> {
 
 // ---------------------------------------------------------------- accounts
 
+/// Linux: the client no longer writes ActiveProcess/ActiveUser to registry.vdf, so while it runs
+/// (~/.steam/steam.pid alive) the MostRecent login of loginusers.vdf is the signed-in account.
+fn client_alive_linux() -> bool {
+    if cfg!(windows) {
+        return false;
+    }
+    let Some(home) = std::env::var_os("HOME") else { return false };
+    std::fs::read_to_string(Path::new(&home).join(".steam").join("steam.pid"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .map(|pid| Path::new(&format!("/proc/{pid}")).exists())
+        .unwrap_or(false)
+}
+
 pub fn accounts(root: &Path) -> Vec<Value> {
-    let active = active_account_id();
+    let mut active = active_account_id();
+    let linux_guess = active.is_none() && client_alive_linux();
     let mut out = Vec::new();
     if let Some(kv) = vdf::parse_file(&root.join("config").join("loginusers.vdf")) {
         if let Some(users) = kv.get("users") {
@@ -276,6 +303,19 @@ pub fn accounts(root: &Path) -> Vec<Value> {
             }
         }
     }
+    // Linux, client running: the most recent login (MostRecent=1, else the newest timestamp)
+    if linux_guess && !out.is_empty() {
+        if let Some(kv) = vdf::parse_file(&root.join("config").join("loginusers.vdf")) {
+            let users: Vec<(u32, bool, u64)> = kv.get("users").map(|us| us.entries().iter().filter_map(|(sid, u)| {
+                let id = sid.parse::<u64>().ok()?.wrapping_sub(STEAMID64_BASE) as u32;
+                Some((id, u.str("MostRecent") == Some("1"), u.u64("timestamp").unwrap_or(0)))
+            }).collect()).unwrap_or_default();
+            active = users.iter().find(|u| u.1).or_else(|| users.iter().max_by_key(|u| u.2)).map(|u| u.0);
+        }
+        for a in out.iter_mut() {
+            a["signed_in_now"] = json!(a["account_id"].as_u64().map(|x| x as u32) == active);
+        }
+    }
     out
 }
 
@@ -285,6 +325,9 @@ pub fn current_account(root: &Path) -> Option<u32> {
         return Some(a);
     }
     let accs = accounts(root);
+    if let Some(a) = accs.iter().find(|a| a["signed_in_now"] == json!(true)).and_then(|a| a["account_id"].as_u64()) {
+        return Some(a as u32);
+    }
     accs.iter()
         .max_by_key(|a| a["last_login"].as_str().map(|s| s.to_string()))
         .and_then(|a| a["account_id"].as_u64())

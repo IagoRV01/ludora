@@ -109,7 +109,11 @@ pub fn list(appid: Option<u32>) -> Value {
         .map(|mut v| {
             let p = PathBuf::from(v["path"].as_str().unwrap_or_default());
             v["exists"] = json!(p.join(MARKER).is_file());
-            v["running"] = json!(!actions::game_processes(&p).is_empty());
+            v["running"] = json!(!actions::game_processes(&p, v["appid"].as_u64().map(|x| x as u32)).is_empty());
+            if is_overlay(&p) {
+                v["kind"] = json!("overlay");
+                v["applied"] = json!(p.join(STATE).is_file());
+            }
             v
         })
         .collect();
@@ -122,8 +126,11 @@ pub fn delete(appid: u32, name: &str) -> Res<Value> {
     if p.parent().and_then(|x| x.file_name()).map(|n| n != "ludora_instances").unwrap_or(true) || !p.join(MARKER).is_file() {
         return Err(format!("{} does not look like a Ludora instance; refusing to delete", p.display()));
     }
-    if !actions::game_processes(&p).is_empty() {
+    if !actions::game_processes(&p, Some(appid)).is_empty() {
         return Err("the instance is running; stop it first (test_instance_stop)".into());
+    }
+    if p.join(STATE).is_file() {
+        return Err("this overlay instance is applied to the real install right now; test_instance_restore first".into());
     }
     std::fs::remove_dir_all(&p).map_err(|e| format!("{}: {e}", p.display()))?;
     if let Some(parent) = p.parent() {
@@ -138,6 +145,9 @@ pub fn delete(appid: u32, name: &str) -> Res<Value> {
 
 pub fn launch(root: &Path, appid: u32, name: &str, args: Vec<String>, config_index: Option<String>, wait_seconds: u64, dry_run: bool) -> Res<Value> {
     let dir = path(appid, name)?;
+    if is_overlay(&dir) {
+        return crate::overlay::launch(root, appid, name, &dir, args, wait_seconds, dry_run);
+    }
     let mut v = actions::launch_in(root, appid, &dir, args, config_index, wait_seconds, dry_run)?;
     // CS2: launch_in already started the Ludora mod menu (tools mode)
     if appid == 730 && !dry_run {
@@ -148,6 +158,54 @@ pub fn launch(root: &Path, appid: u32, name: &str, args: Vec<String>, config_ind
 
 pub fn stop(appid: u32, name: &str) -> Res<Value> {
     let dir = path(appid, name)?;
-    let killed = actions::kill_under(&dir);
+    if is_overlay(&dir) {
+        // overlay files sit in the real install while applied: stop the game there
+        let root = steam::steam_root()?;
+        let inst = actions::installed(&root, appid).ok_or(format!("app {appid} is not installed"))?;
+        let killed = actions::kill_under(&inst.install_path(), Some(appid));
+        return Ok(json!({"instance": name, "killed": killed, "note": "the watcher restores the real install about 30 s after the game is gone (or call test_instance_restore)"}));
+    }
+    let killed = actions::kill_under(&dir, Some(appid));
     Ok(json!({"instance": name, "killed": killed}))
+}
+
+pub const STATE: &str = ".ludora_overlay_state.json";
+
+pub fn is_overlay(dir: &Path) -> bool {
+    std::fs::read(dir.join(MARKER)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(|v| v["kind"] == "overlay").unwrap_or(false)
+}
+
+/// Register an overlay instance (see overlay.rs): an empty folder whose `files/` holds only the
+/// mod files, applied onto the real install for a launch and taken out again afterwards.
+pub fn create_overlay(root: &Path, appid: u32, name: &str, swap_prefix: Vec<String>) -> Res<Value> {
+    let name = clean_name(name)?;
+    let inst = actions::installed(root, appid).ok_or(format!("app {appid} is not installed"))?;
+    let dest = inst.library.join("ludora_instances").join(format!("{appid}-{name}"));
+    if dest.exists() {
+        return Err(format!("instance '{name}' already exists at {} (delete it first or pick another name)", dest.display()));
+    }
+    for sp in &swap_prefix {
+        if sp.contains("..") || sp.starts_with('/') || sp.is_empty() {
+            return Err(format!("swap_prefix entries are folders relative to the game's Proton prefix (pfx/), got '{sp}'"));
+        }
+    }
+    std::fs::create_dir_all(dest.join("files")).map_err(|e| format!("{}: {e}", dest.display()))?;
+    let manifest = json!({
+        "appid": appid, "name": name, "game": inst.name, "kind": "overlay", "source": inst.install_path(), "path": dest,
+        "created": steam::fmt_unix(steam::now_unix()), "buildid": inst.manifest.str("buildid"), "swap_prefix": swap_prefix,
+    });
+    std::fs::write(dest.join(MARKER), serde_json::to_vec_pretty(&manifest).unwrap()).map_err(|e| e.to_string())?;
+    let mut reg = load_registry();
+    reg.retain(|v| !(v["appid"].as_u64() == Some(appid as u64) && v["name"].as_str() == Some(name.as_str())));
+    reg.push(json!({"appid": appid, "name": name, "game": inst.name, "path": dest, "created": manifest["created"]}));
+    save_registry(&reg);
+    let mut out = manifest;
+    out["next"] = json!(format!("Put the mod files in {}/files (same layout as the install folder; files_write root=instance instance={name} writes there), then test_instance_launch app={appid} name={name}.", dest.display()));
+    Ok(out)
+}
+
+/// The folder file tools see as `instance:<name>`: the overlay's files/ for overlay instances.
+pub fn files_path(appid: u32, name: &str) -> Res<PathBuf> {
+    let p = path(appid, name)?;
+    Ok(if is_overlay(&p) { p.join("files") } else { p })
 }

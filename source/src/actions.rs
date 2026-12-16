@@ -86,7 +86,8 @@ pub fn steam_running() -> Option<u32> {
         .values()
         .find(|p| {
             let n = p.name().to_string_lossy().to_lowercase();
-            n == "steam.exe" || n == "steam"
+            // Linux: "steam.exe" is Proton's per-game shim, not the client
+            if cfg!(windows) { n == "steam.exe" } else { n == "steam" }
         })
         .map(|p| p.pid().as_u32())
 }
@@ -311,7 +312,7 @@ pub fn game_info(root: &Path, appid: u32) -> Res<Value> {
         .and_then(|e| e["listofdlc"].as_str())
         .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
         .unwrap_or_default();
-    let procs = install_path.as_ref().map(|p| game_processes(p)).unwrap_or_default();
+    let procs = install_path.as_ref().map(|p| game_processes(p, Some(appid))).unwrap_or_default();
     Ok(json!({
         "appid": appid,
         "name": name,
@@ -346,19 +347,22 @@ pub fn game_info(root: &Path, appid: u32) -> Res<Value> {
 
 // ---------------------------------------------------------------- processes
 
-pub fn game_processes(install: &Path) -> Vec<Value> {
+/// Processes of a game: executables under its folder, plus (Linux/Proton) the Windows processes
+/// started for it. Wine processes run from a Proton binary, so their exe is not under the
+/// install folder: they are found by the install path in their command line (any drive letter,
+/// e.g. `S:\\steamapps\\common\\Game\\game.exe`) or by `SteamAppId=<appid>` in their environment
+/// (launchers that live elsewhere in the prefix, like the Rockstar Games Launcher).
+pub fn game_processes(install: &Path, appid: Option<u32>) -> Vec<Value> {
     let mut sys = System::new();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
-    let base = install.to_string_lossy().to_lowercase();
+    refresh_full(&mut sys);
     let mut out = Vec::new();
     for p in sys.processes().values() {
-        let Some(exe) = p.exe() else { continue };
-        let e = exe.to_string_lossy().to_lowercase();
-        if e.starts_with(&base) {
+        if let Some(why) = proc_match(p, install, appid) {
             out.push(json!({
                 "pid": p.pid().as_u32(),
                 "name": p.name().to_string_lossy(),
-                "exe": exe,
+                "exe": p.exe(),
+                "matched_by": why,
                 "memory_mb": p.memory() / 1024 / 1024,
                 "running_seconds": p.run_time(),
             }));
@@ -367,17 +371,76 @@ pub fn game_processes(install: &Path) -> Vec<Value> {
     out
 }
 
-/// Terminate every process whose executable lives under `dir`.
-pub fn kill_under(dir: &Path) -> Vec<Value> {
-    let base = dir.to_string_lossy().to_lowercase();
+/// exe + command line + environment (a plain refresh skips cmd/environ, which Proton matching needs)
+fn refresh_full(sys: &mut System) {
+    use sysinfo::{ProcessRefreshKind, UpdateKind};
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_memory().with_exe(UpdateKind::Always).with_cmd(UpdateKind::Always).with_environ(UpdateKind::Always),
+    );
+}
+
+pub fn debug_procs() {
     let mut sys = System::new();
-    sys.refresh_processes(ProcessesToUpdate::All, true);
+    refresh_full(&mut sys);
+    for p in sys.processes().values() {
+        let name = p.name().to_string_lossy().to_string();
+        let first = p.cmd().first().map(|a| a.to_string_lossy().to_string()).unwrap_or_default();
+        if name.to_lowercase().contains(".exe") || first.to_lowercase().contains(".exe") {
+            let env = p.environ().iter().map(|e| e.to_string_lossy().to_string()).filter(|e| e.to_lowercase().starts_with("steamappid")).collect::<Vec<_>>();
+            println!("{} name={name:?} cmd0={first:?} ncmd={} nenv={} {env:?}", p.pid(), p.cmd().len(), p.environ().len());
+        }
+    }
+}
+
+fn proc_match(p: &sysinfo::Process, install: &Path, appid: Option<u32>) -> Option<&'static str> {
+    if p.thread_kind().is_some() {
+        return None; // Linux lists every thread as a task: keep processes only
+    }
+    let base = install.to_string_lossy().to_lowercase();
+    if p.exe().map(|e| e.to_string_lossy().to_lowercase().starts_with(&base)).unwrap_or(false) {
+        return Some("exe");
+    }
+    if cfg!(windows) {
+        return None;
+    }
+    // Linux: only Windows (.exe) processes; never Steam's own helpers, Python or shell wrappers
+    let name = p.name().to_string_lossy().to_lowercase();
+    let first = p.cmd().first().map(|a| a.to_string_lossy().to_lowercase().replace('\\', "/")).unwrap_or_default();
+    if !name.ends_with(".exe") && !first.ends_with(".exe") {
+        return None;
+    }
+    // "<library>/steamapps/common/<folder>" -> "/steamapps/common/<folder>/"; instances use their last 2 parts
+    let norm = base.replace('\\', "/");
+    let tail = match norm.find("/steamapps/") {
+        Some(i) => norm[i..].to_string(),
+        None => {
+            let parts: Vec<&str> = norm.trim_end_matches('/').rsplitn(3, '/').collect();
+            format!("/{}/{}", parts.get(1).unwrap_or(&""), parts.first().unwrap_or(&""))
+        }
+    };
+    let tail = format!("{}/", tail.trim_end_matches('/'));
+    if first.contains(&tail) {
+        return Some("cmdline");
+    }
+    if let Some(id) = appid {
+        let want = format!("steamappid={id}");
+        if p.environ().iter().any(|e| e.to_string_lossy().to_lowercase() == want) {
+            return Some("steam_app_env");
+        }
+    }
+    None
+}
+
+/// Terminate every process of the game (see game_processes).
+pub fn kill_under(dir: &Path, appid: Option<u32>) -> Vec<Value> {
+    let mut sys = System::new();
+    refresh_full(&mut sys);
     let mut killed = Vec::new();
     for p in sys.processes().values() {
-        if let Some(exe) = p.exe() {
-            if exe.to_string_lossy().to_lowercase().starts_with(&base) && p.kill() {
-                killed.push(json!({"pid": p.pid().as_u32(), "name": p.name().to_string_lossy()}));
-            }
+        if proc_match(p, dir, appid).is_some() && p.kill() {
+            killed.push(json!({"pid": p.pid().as_u32(), "name": p.name().to_string_lossy()}));
         }
     }
     killed
@@ -385,7 +448,7 @@ pub fn kill_under(dir: &Path) -> Vec<Value> {
 
 pub fn stop_game(root: &Path, appid: u32) -> Res<Value> {
     let inst = installed(root, appid).ok_or(format!("app {appid} is not installed"))?;
-    let killed = kill_under(&inst.install_path());
+    let killed = kill_under(&inst.install_path(), Some(appid));
     Ok(json!({"appid": appid, "killed": killed, "note": if killed.is_empty() { "no running process found inside the install folder" } else { "processes terminated" }}))
 }
 
@@ -495,7 +558,7 @@ pub fn launch(root: &Path, req: LaunchReq) -> Res<Value> {
     let mut procs = Vec::new();
     let t0 = std::time::Instant::now();
     while req.wait_seconds > 0 && t0.elapsed().as_secs() < req.wait_seconds {
-        procs = game_processes(&install);
+        procs = game_processes(&install, Some(req.appid));
         if !procs.is_empty() {
             break;
         }
@@ -625,7 +688,7 @@ pub fn steam_start(root: &Path, silent: bool, dry_run: bool) -> Res<Value> {
 pub fn game_status(root: &Path, appid: u32) -> Res<Value> {
     let inst = installed(root, appid);
     let reg = steam::app_reg_flags(appid);
-    let procs = inst.as_ref().map(|a| game_processes(&a.install_path())).unwrap_or_default();
+    let procs = inst.as_ref().map(|a| game_processes(&a.install_path(), Some(appid))).unwrap_or_default();
     let m = inst.as_ref().map(|a| a.manifest.clone());
     let progress = m.as_ref().and_then(|m| {
         let to = m.u64("BytesToDownload").unwrap_or(0);

@@ -121,7 +121,7 @@ pub fn root_dir(appid: Option<u32>, root: &str) -> Res<PathBuf> {
     match root {
         "data" => Ok(data_dir()),
         "steam" => Ok(sroot),
-        r if r.starts_with("instance:") => crate::instances::path(appid.ok_or("app is required for an instance root")?, &r["instance:".len()..]),
+        r if r.starts_with("instance:") => crate::instances::files_path(appid.ok_or("app is required for an instance root")?, &r["instance:".len()..]),
         "sourcemods" => Ok(sroot.join("steamapps").join("sourcemods")),
         "install" | "" | "workshop" | "userdata" | "cloud" => {
             let appid = appid.ok_or("app is required for this root")?;
